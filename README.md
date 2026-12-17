@@ -55,7 +55,7 @@ De kaart toont al je palen met status, prijs en afstand tot thuis. Tik op een pa
 - **Kostenschatting**: "≈ €13,66 voor 20 kWh", inclusief starttarief en een eventueel tijdtarief tijdens het laden (uitgerekend met het laagste van het paal- en autovermogen). Hoeveel kWh en hoe snel je auto laadt stel je in de kaart in. Sorteer op **prijs** en de goedkoopste staat bovenaan. Het blijft een schatting: een blokkeertarief telt niet mee, want dat hangt af van hoe lang je blijft staan.
 - **Tarieven**: naast de kWh-prijs staat een eventueel starttarief ("€0,67/kWh + €0,35 start"), en een oranje regel als er een blokkeertarief is ("na 5 u €3,00/u (07:00–23:00)"). Die laatste is degene waar je op moet letten als je je auto er een nachtje laat staan. Of eigenlijk: een dagje.
 - **Eerste vrije** (rechtsboven): zet de bel aan op alle palen op de kaart. De eerste die vrij komt stuurt een melding en de rest gaat uit. Voor als het je niet uitmaakt wáár je laadt, als het maar ergens kan.
-- **📊 per paal**: een weekoverzicht van wanneer die paal meestal vrij is, per uur, op basis van de afgelopen 4 weken. Home Assistant begint pas met tellen na deze update, dus de eerste dagen is dat overzicht nog wat leeg. Geduld.
+- **📊 per paal**: een weekoverzicht van wanneer die paal meestal vrij is, per uur, op basis van alle weken die Home Assistant heeft. Recente weken tellen zwaarder: een week van 8 weken oud telt half zo zwaar mee als deze week, een van 16 weken een kwart. Zo zie je het als een paal ineens populair wordt, zonder dat één rare week alles bepaalt. Instelbaar met `half_life_weeks` (0 = alle weken even zwaar). Home Assistant begint pas met tellen na deze update, dus de eerste dagen is dat overzicht nog wat leeg. Geduld.
   - **Zonder je eigen sessies**: sta je zelf vaak aan een paal, dan ziet die er in het overzicht voller uit dan hij is. Kies bij **Configureren** een sessie-sensor van een integratie die weet waar je laadt (bijvoorbeeld de "Charging status" sensor van Tap Electric, met het attribuut `outlet_name`). Je eigen sessies tellen dan niet meer mee, ook die uit het verleden, zo ver als de geschiedenis van Home Assistant teruggaat. Begin en eind komen van de status van de socket zelf, dus het maakt niet uit als die andere integratie pas laat bijwerkt. Home Assistant's eigen statistiek blijft onaangeroerd; dit komt in een aparte reeks.
   - **Vrij | Ikzelf**: met een sessie-sensor ingesteld kun je bovenin het weekoverzicht wisselen naar **Ikzelf**: dan zie je wanneer je er meestal zélf staat.
   - **Kans op plek**: het weekoverzicht toont per uur de kans dat er minstens één socket vrij is (per minuut gemeten, zonder je eigen sessies als je een sessie-sensor hebt). Dat zegt meer dan "gemiddeld 0,8 vrij". Deze kans wordt uitgerekend uit de socket-statussen zelf, dus hij gaat zo ver terug als de geschiedenis van Home Assistant (standaard 10 dagen, vaak meer); eenmaal uitgerekend blijft hij bewaard.
@@ -76,6 +76,7 @@ show_advice: true       # laadadvies per paal
 show_advice_summary: true # laadadvies bovenaan
 estimate_kwh: 20        # kostenschatting voor zoveel kWh (0 = uit)
 car_kw: 11              # hoe snel je auto (AC) laadt
+half_life_weeks: 8      # statistiek: na zoveel weken telt een week half zo zwaar (0 = uit)
 sort: distance          # of: price, name
 ```
 
