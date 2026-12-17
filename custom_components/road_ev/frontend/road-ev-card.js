@@ -18,7 +18,7 @@
  */
 
 const DOMAIN = "road_ev";
-const CARD_VERSION = "2.12.1";
+const CARD_VERSION = "2.13.0";
 
 const DEFAULTS = {
   title: "Laadpalen",
@@ -31,35 +31,55 @@ const DEFAULTS = {
   show_advice_summary: true,
   estimate_kwh: 20,
   car_kw: 11,
+  half_life_weeks: 8,
   sort: "distance",
 };
 
 const WEEKDAYS = ["Ma", "Di", "Wo", "Do", "Vr", "Za", "Zo"];
 const WEEKDAYS_FULL = ["Maandag", "Dinsdag", "Woensdag", "Donderdag", "Vrijdag", "Zaterdag", "Zondag"];
-const STATS_DAYS = 28;
+const STATS_FROM = new Date(2000, 0, 1); // alles wat er is
 const STATS_MAX_AGE_MS = 30 * 60 * 1000;
+const WEEK_MS = 7 * 24 * 3600 * 1000;
 
-/** Uurstatistiek -> gemiddelde per weekdag x uur. `over` telt per vakje de
+/** Uurstatistiek -> gemiddelde per weekdag x uur. Met een halveringstijd
+ *  telt een week die zoveel weken oud is half zo zwaar mee, zodat recente
+ *  weken het patroon bepalen zonder oude weg te gooien (0 = alles even
+ *  zwaar). `count` en `over` zijn gewone aantallen: `over` telt per vakje de
  *  weken waarin de waarde minstens `threshold` was (voor "jij stond hier
  *  3 van de 4 keer"). */
-function buildHeatmap(points, threshold = 0.5) {
+function buildHeatmap(points, threshold = 0.5, halfLifeWeeks = 0, now = new Date()) {
   const sum = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  const wsum = Array.from({ length: 7 }, () => new Array(24).fill(0));
   const count = Array.from({ length: 7 }, () => new Array(24).fill(0));
   const over = Array.from({ length: 7 }, () => new Array(24).fill(0));
   const days = new Set();
+  const hl = Number(halfLifeWeeks) > 0 ? Number(halfLifeWeeks) * WEEK_MS : 0;
   for (const p of points || []) {
     if (p.mean == null) continue;
     const start = new Date(typeof p.start === "number" ? p.start : Date.parse(p.start));
     if (Number.isNaN(start.getTime())) continue;
     const wd = (start.getDay() + 6) % 7; // maandag = 0
     const h = start.getHours();
-    sum[wd][h] += Number(p.mean);
+    const w = hl ? Math.pow(0.5, Math.max(0, now - start) / hl) : 1;
+    sum[wd][h] += w * Number(p.mean);
+    wsum[wd][h] += w;
     count[wd][h] += 1;
     if (Number(p.mean) >= threshold) over[wd][h] += 1;
     days.add(start.toDateString());
   }
-  const grid = sum.map((row, wd) => row.map((v, h) => (count[wd][h] ? v / count[wd][h] : null)));
+  const grid = sum.map((row, wd) => row.map((v, h) => (wsum[wd][h] ? v / wsum[wd][h] : null)));
   return { grid, count, over, days: days.size };
+}
+
+/** Typisch aantal weken achter de uren van vandaag vanaf `fromH` (mediaan),
+ *  zodat één dun uur niet de hele dag "1 week" maakt. */
+function typicalWeeks(heat, wd, fromH) {
+  const n = [];
+  for (let h = fromH; h < 24; h++) if (heat.grid[wd][h] != null) n.push(heat.count[wd][h]);
+  if (!n.length) return 0;
+  n.sort((a, b) => a - b);
+  const m = n.length >> 1;
+  return n.length % 2 ? n[m] : Math.round((n[m - 1] + n[m]) / 2);
 }
 
 const GOOD = 0.7; // kans waarboven we "meestal plek" zeggen
@@ -85,7 +105,7 @@ function adviceFor(heat, now = new Date()) {
     if (p != null) vals.push([h, p, heat.count[wd][h]]);
   }
   if (!vals.length) return null;
-  const weeks = Math.min(...vals.map((v) => v[2]));
+  const weeks = typicalWeeks(heat, wd, nowH);
   const first = vals[0];
   const goodNow = first[0] === nowH && first[1] >= GOOD;
   let text;
@@ -137,7 +157,7 @@ function adviceSummary(rows, now = new Date()) {
     t = runEnd(next.r, next.h);
     if (t < 24) parts[parts.length - 1] += ` tot ${hh(t)}`;
   }
-  const weeks = Math.min(...usable.map((r) => Math.max(...r.chanceHeat.count.flat())));
+  const weeks = Math.min(...usable.map((r) => typicalWeeks(r.chanceHeat, wd, now.getHours())));
   if (!parts.length) return { text: "Vandaag weinig kans op plek bij je laadpalen", weeks };
   return { text: `Beste kans vandaag: ${parts.join(", daarna ")}`, weeks };
 }
@@ -261,7 +281,13 @@ class RoadEvCard extends HTMLElement {
   }
 
   setConfig(config) {
+    const oldHl = this._config?.half_life_weeks;
     this._config = { ...DEFAULTS, ...(config || {}) };
+    if (oldHl !== undefined && oldHl !== this._config.half_life_weeks) {
+      for (const st of Object.values(this._stats)) {
+        if (st.status === "ok") st.heatmap = buildHeatmap(st.points, 0.5, this._config.half_life_weeks);
+      }
+    }
     this._lastKey = undefined;
     this._render();
   }
@@ -601,7 +627,7 @@ class RoadEvCard extends HTMLElement {
     this._stats[entityId] = { status: "loading" };
     this._bumpStats();
     const end = new Date();
-    const start = new Date(end.getTime() - STATS_DAYS * 24 * 3600 * 1000);
+    const start = STATS_FROM;
     try {
       const result = await this._hass.callWS({
         type: "recorder/statistics_during_period",
@@ -614,7 +640,8 @@ class RoadEvCard extends HTMLElement {
       this._stats[entityId] = {
         status: "ok",
         fetchedAt: Date.now(),
-        heatmap: buildHeatmap(result?.[entityId]),
+        points: result?.[entityId] || [],
+        heatmap: buildHeatmap(result?.[entityId], 0.5, this._config.half_life_weeks, end),
       };
     } catch (err) {
       this._stats[entityId] = { status: "error", error: err?.message || String(err) };
@@ -786,6 +813,7 @@ const EDITOR_SCHEMA = [
       { name: "car_kw", selector: { number: { min: 1, max: 350, step: 0.1, mode: "box", unit_of_measurement: "kW" } } },
     ],
   },
+  { name: "half_life_weeks", selector: { number: { min: 0, max: 52, step: 1, mode: "box", unit_of_measurement: "weken" } } },
   {
     name: "sort",
     selector: {
@@ -812,6 +840,7 @@ const EDITOR_LABELS = {
   show_advice_summary: "Laadadvies bovenaan",
   estimate_kwh: "Kostenschatting voor (0 = uit)",
   car_kw: "Laadvermogen van je auto",
+  half_life_weeks: "Statistiek: halveringstijd (0 = alle weken even zwaar)",
   sort: "Sorteren op",
 };
 
