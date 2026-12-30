@@ -44,6 +44,7 @@ CONF_DISARM_OTHERS: Final = "disarm_others"
 CONF_ANDROID_AUTO: Final = "android_auto"
 CONF_NOTIFY_PRICE_CHANGE: Final = "notify_price_change"
 CONF_SESSION_ENTITY: Final = "session_entity"
+CONF_TRIP_WATCH: Final = "trip_watch"
 
 DEFAULT_OPTIONS: Final[dict] = {
     CONF_NOTIFY_TARGETS: [],
@@ -54,6 +55,7 @@ DEFAULT_OPTIONS: Final[dict] = {
     CONF_DISARM_OTHERS: True,
     CONF_ANDROID_AUTO: False,
     CONF_NOTIFY_PRICE_CHANGE: True,
+    CONF_TRIP_WATCH: True,
 }
 
 # Speciaal meldingsdoel: de meldingen in Home Assistant zelf.
@@ -79,6 +81,15 @@ NOTIFY_CHANNEL: Final = "Laadpalen"
 
 # mobile_app actie-id voor de "Stop" knop in een melding.
 ACTION_STOP_PREFIX: Final = "ROAD_EV_STOP_"
+
+# Rit (trip.py): de app stuurt dit event als je in de auto op een paal tikt.
+EVENT_NAVIGATION_STARTED: Final = "android.navigation_started"
+ACTION_TRIP_STOP_PREFIX: Final = "ROAD_EV_TRIP_STOP_"
+# Ruim genoeg voor een rit van werk naar huis in de file.
+TRIP_MAX: Final = timedelta(hours=2)
+# Paal vol en nog geen sessie van jou: na zoveel seconden nog een keer kijken.
+TRIP_SECOND_LOOK: Final = 30
+TRIP_SESSION_TIMEOUT: Final = 15
 
 # Frontend kaart
 CARD_URL: Final = f"/{DOMAIN}/road-ev-card.js"

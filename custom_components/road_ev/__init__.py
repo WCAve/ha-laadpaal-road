@@ -28,6 +28,7 @@ from .coordinator import (
 from .hub import async_get_hub
 from .own_stats import RoadOwnSessionStats, all_statistic_ids, sockets_storage_key
 from .price_watch import RoadPriceWatcher, storage_key
+from .trip import RoadTrip
 from .watcher import RoadWatcher
 
 PLATFORMS: list[Platform] = [
@@ -47,6 +48,7 @@ class RoadData:
     coordinator: RoadDataUpdateCoordinator
     watcher: RoadWatcher
     own_stats: RoadOwnSessionStats
+    trip: RoadTrip
 
 
 type RoadConfigEntry = ConfigEntry[RoadData]
@@ -73,9 +75,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoadConfigEntry) -> bool
     await RoadPriceWatcher(hass, entry, coordinator, watcher).async_start()
     own_stats = RoadOwnSessionStats(hass, entry, coordinator, watcher)
     await own_stats.async_load()
+    trip = RoadTrip(hass, entry, coordinator, watcher)
+    trip.async_start()
 
     entry.runtime_data = RoadData(
-        coordinator=coordinator, watcher=watcher, own_stats=own_stats
+        coordinator=coordinator, watcher=watcher, own_stats=own_stats, trip=trip
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     own_stats.async_start()

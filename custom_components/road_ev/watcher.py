@@ -83,6 +83,8 @@ class RoadWatcher:
 
         self.armed = False
         self.expires_at: datetime | None = None
+        # Onderweg naar deze paal? Dan meldt trip.py dat hij bezet raakt.
+        self.on_the_way = False
 
         self._free_since: datetime | None = None
         self._notified = False
@@ -169,7 +171,7 @@ class RoadWatcher:
         meters = distance(lat, lon, coords[0], coords[1])
         return meters is not None and meters <= ARRIVAL_RADIUS_M
 
-    def _other_watchers(self) -> list[RoadWatcher]:
+    def other_watchers(self) -> list[RoadWatcher]:
         """Watchers van de andere geladen laadpalen."""
         others: list[RoadWatcher] = []
         for entry in self.hass.config_entries.async_entries(DOMAIN):
@@ -319,8 +321,9 @@ class RoadWatcher:
                     _LOGGER.debug("%s: bezet door jezelf, laadwens uit", self.name)
                     self.async_disarm(stop_follow_up=True)
                     return
-                if self._follow_until:
+                if self._follow_until and not self.on_the_way:
                     self._notify_taken()
+                if self._follow_until:
                     self._follow_until = None
             if self._notified:
                 self._notified = False
@@ -385,7 +388,7 @@ class RoadWatcher:
         stopped: list[tuple[RoadWatcher, datetime | None]] = []
         if self.options[CONF_DISARM_OTHERS]:
             self.hass.data[DATA_GROUP_NOTIFIED_AT] = dt_util.utcnow()
-            stopped = [(w, w.expires_at) for w in self._other_watchers() if w.armed]
+            stopped = [(w, w.expires_at) for w in self.other_watchers() if w.armed]
             for other, _ in stopped:
                 other.async_disarm()
             if stopped:
@@ -473,13 +476,19 @@ class RoadWatcher:
         car: bool = False,
         tag_suffix: str = "",
         fallback: bool = False,
+        force_car: bool = False,
+        targets: list[str] | None = None,
+        actions: list[dict[str, str]] | None = None,
+        url: str | None = None,
     ) -> bool:
         """Stuur een melding naar alle ingestelde doelen.
 
         Geeft terug of hij minstens ergens is aangekomen. Met `fallback` komt
-        hij zonder ingestelde doelen in Home Assistant zelf terecht.
+        hij zonder ingestelde doelen in Home Assistant zelf terecht. `actions`
+        zijn eigen knoppen, in plaats van Navigeer en Stop. `url` is waar een
+        tik op de melding heen gaat (standaard deze paal).
         """
-        targets: list[str] = self.options[CONF_NOTIFY_TARGETS]
+        targets = targets or self.options[CONF_NOTIFY_TARGETS]
         if not targets and fallback:
             targets = [TARGET_PERSISTENT]
             message += (
@@ -497,7 +506,7 @@ class RoadWatcher:
             return False
 
         tag = f"{DOMAIN}_{self.entry.entry_id}{tag_suffix}"
-        url = self.maps_url
+        url = url or self.maps_url
         errors: list[str] = []
 
         for target in targets:
@@ -515,28 +524,30 @@ class RoadWatcher:
                 service_data: dict[str, Any] = {"title": title, "message": message}
                 if target.startswith("mobile_app_"):
                     extra: dict[str, Any] = {"tag": tag, "group": DOMAIN}
-                    if car and self.options[CONF_ANDROID_AUTO]:
+                    if car and (force_car or self.options[CONF_ANDROID_AUTO]):
                         # Android Auto toont alleen meldingen met car_ui; een
                         # eigen kanaal met hoge prioriteit laat hem opduiken.
                         extra["car_ui"] = True
                         extra["channel"] = NOTIFY_CHANNEL
                         extra["importance"] = "high"
-                    actions: list[dict[str, str]] = []
+                    buttons: list[dict[str, str]] = []
                     if url:
                         extra["url"] = url  # iOS: tik op de melding
                         extra["clickAction"] = url  # Android: tik op de melding
-                        actions.append(
+                        buttons.append(
                             {"action": "URI", "title": "Navigeer", "uri": url}
                         )
                     if stop_button:
-                        actions.append(
+                        buttons.append(
                             {
                                 "action": f"{ACTION_STOP_PREFIX}{self.entry.entry_id}",
                                 "title": "Stop",
                             }
                         )
-                    if actions:
-                        extra["actions"] = actions
+                    if actions is not None:
+                        buttons = actions
+                    if buttons:
+                        extra["actions"] = buttons
                     service_data["data"] = extra
 
                 await self.hass.services.async_call(
@@ -551,6 +562,22 @@ class RoadWatcher:
         if raise_on_error and errors:
             raise HomeAssistantError("Melding mislukt voor " + "; ".join(errors))
         return len(errors) < len(targets)
+
+    async def async_clear(self, targets: list[str] | None, *, tag_suffix: str) -> None:
+        """Haal een eerdere melding weg."""
+        tag = f"{DOMAIN}_{self.entry.entry_id}{tag_suffix}"
+        for target in targets or [TARGET_PERSISTENT]:
+            if target == TARGET_PERSISTENT:
+                call = ("persistent_notification", "dismiss", {"notification_id": tag})
+            elif target.startswith("mobile_app_"):
+                data = {"message": "clear_notification", "data": {"tag": tag}}
+                call = ("notify", target, data)
+            else:
+                continue  # andere diensten kunnen geen melding intrekken
+            try:
+                await self.hass.services.async_call(*call, blocking=True)
+            except Exception as err:  # niet erg: dan blijft de melding staan
+                _LOGGER.debug("%s: melding niet ingetrokken: %s", self.name, err)
 
 
 def _hours(hours: float) -> str:

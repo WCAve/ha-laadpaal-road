@@ -99,6 +99,7 @@ Zet de 🔔 aan bij een paal, op de kaart of met `switch.<paal>_laadwens`, en je
 | Mijn andere laadwensen uitzetten zodra deze paal vrij is | aan | Volg je meerdere palen, dan krijg je één melding voor de eerste die vrij komt |
 | Ook op Android Auto tonen | uit | De laadwens-meldingen verschijnen ook op het scherm in je auto. De Home Assistant app moet zichtbaar zijn in het Android Auto menu, en zet dit **niet** aan met de "Minimal" versie van de app: die crasht erop |
 | Melden als de prijs van deze paal verandert | aan | Zie hieronder |
+| Volgen als ik erheen navigeer vanuit Android Auto | aan | Zie [Android Auto](#android-auto-tik-en-rijden) |
 | Mijn eigen laadsessies weglaten | – | Sessie-sensor voor het "meestal vrij"-overzicht, zie [De kaart](#de-kaart) |
 
 Een nieuwe paal neemt de instellingen van je vorige paal over. Met de knop **Testmelding** op het apparaat check je of alles werkt, in plaats van te wachten tot er echt een plek vrijkomt.
@@ -121,6 +122,17 @@ Tik in de auto op een laadpaal en de navigatie start. Je ziet er meteen bij hoev
 - **Via Navigatie**: open Home Assistant in Android Auto en kies **Navigatie**. Daar staan al je palen vanzelf, op alfabet, samen met je zones.
 
 Je auto bepaalt hoeveel er op het scherm passen; de rest valt weg. Heb je veel palen, gebruik dan de favorieten.
+
+### Bezet terwijl je onderweg bent
+
+Raakt de laatste plek bezet terwijl je erheen rijdt, dan krijg je een melding, ook op het scherm in je auto: "⛔ Eksterweg is bezet · Wel plek: De Veste, 231 m verderop". Tik in de auto op die melding en Home Assistant opent, zodat je een andere paal kunt kiezen; die wordt dan gevolgd. Was de paal al vol toen je vertrok, dan hoor je dat meteen. Komt er weer plek, dan hoor je dat ook.
+
+- **Plug je zelf in?** Dan hoor je niks. Dat werkt met de sessie-sensor bij **Configureren** (bijvoorbeeld "Charging status" van Tap Electric): zodra de paal vol raakt wordt die ververst, en na een halve minuut nog een keer. Is hij bij deze paal niet ingevuld, dan wordt die van een andere paal gebruikt. Dat geldt ook voor je telefoon.
+- **Het volgen stopt** als je ergens begint met laden, een andere bestemming kiest in Home Assistant, op **Stop** drukt, na 2 uur, of als Home Assistant herstart.
+- Start je de route in Google Maps zelf, dan weet Home Assistant daar niks van.
+- Uitzetten kan per paal bij **Configureren**.
+
+### Kaart
 
 De palen staan hierdoor ook op de standaardkaart van Home Assistant. Liever niet? Maak dan een eigen kaart met alleen de entiteiten die je wilt zien.
 

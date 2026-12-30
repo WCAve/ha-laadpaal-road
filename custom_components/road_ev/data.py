@@ -31,6 +31,13 @@ def coordinates(data: dict[str, Any] | None) -> tuple[float, float] | None:
         return None
 
 
+def format_distance(meters: float) -> str:
+    """'230 m' of '1,2 km'."""
+    if meters >= 1000:
+        return f"{meters / 1000:.1f} km".replace(".", ",")
+    return f"{round(meters)} m"
+
+
 def evse_id(evse: dict[str, Any]) -> str:
     """Vast ID van een socket, bv. "NL*NUO*EALF*0075798*1"."""
     return str(evse.get("evseId") or evse.get("evse_id") or evse.get("uid") or "")

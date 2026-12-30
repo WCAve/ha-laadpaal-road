@@ -75,6 +75,7 @@
           "person": "Persoon (om te herkennen dat jij de paal zelf bezet)",
           "expire_hours": "Laadwens automatisch uitzetten na",
           "min_free_minutes": "Pas melden als hij minstens zo lang vrij is",
+          "trip_watch": "Volgen als ik erheen navigeer vanuit Android Auto",
           "notify_price_change": "Melden als de prijs van deze paal verandert",
           "session_entity": "Mijn eigen laadsessies weglaten (sessie-sensor)"
         },
@@ -86,6 +87,7 @@
           "min_free_minutes": "Voorkomt valse meldingen als een socket maar heel even vrij is. 0 = meteen melden.",
           "disarm_others": "Handig als je meerdere palen tegelijk volgt: je krijgt één melding voor de eerste die vrij komt, en de andere bellen gaan uit.",
           "android_auto": "Laat de laadwens-meldingen ook op het scherm in je auto zien. De Home Assistant app moet zichtbaar zijn in het Android Auto menu. Zet dit niet aan met de 'Minimal' versie van de app: die crasht op deze meldingen.",
+          "trip_watch": "Tik je in de auto op deze paal en raakt hij onderweg vol, dan krijg je een melding met een andere paal waar wel plek is, ook op het scherm in je auto. Met een sessie-sensor (onderaan) herkent hij dat je zelf hebt ingeplugd. Zet dit uit als je de 'Minimal' versie van de app gebruikt.",
           "notify_price_change": "Prijs per kWh, starttarief of blokkeertarief. Wisselen tussen dag en nacht telt niet.",
           "session_entity": "Kies een sensor van een andere integratie die weet wanneer en waar je laadt, bijvoorbeeld de 'Charging status' sensor van Tap Electric (die moet een attribuut outlet_name hebben). Je eigen sessies tellen dan niet mee in het 'meestal vrij'-weekoverzicht, ook die uit het verleden, zo ver als de geschiedenis van Home Assistant teruggaat."
         }

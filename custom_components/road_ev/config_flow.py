@@ -36,6 +36,7 @@ from .const import (
     CONF_NOTIFY_WHEN_TAKEN,
     CONF_PERSON,
     CONF_SESSION_ENTITY,
+    CONF_TRIP_WATCH,
     DEFAULT_NAME,
     DEFAULT_OPTIONS,
     DOMAIN,
@@ -45,7 +46,7 @@ from .const import (
     SEARCH_RADIUS_MIN,
     TARGET_PERSISTENT,
 )
-from .data import evses, free_count
+from .data import evses, format_distance, free_count
 from .geocode import GeocodeError, async_geocode
 
 _LOGGER = logging.getLogger(__name__)
@@ -68,12 +69,6 @@ def _address(location: dict[str, Any]) -> str:
     return text or f"Laadpaal {str(location.get('id', ''))[:8]}"
 
 
-def _format_distance(meters: float) -> str:
-    if meters >= 1000:
-        return f"{meters / 1000:.1f} km".replace(".", ",")
-    return f"{round(meters)} m"
-
-
 def _label(location: dict[str, Any]) -> str:
     """Regel in de keuzelijst: adres · aanbieder · vrij · afstand."""
     parts = [_address(location)]
@@ -83,7 +78,7 @@ def _label(location: dict[str, Any]) -> str:
     total = len(evses(location))
     if total:
         parts.append(f"{free_count(location)}/{total} vrij")
-    parts.append(_format_distance(location["distance"]))
+    parts.append(format_distance(location["distance"]))
     return " · ".join(parts)
 
 
@@ -365,6 +360,7 @@ class RoadOptionsFlow(OptionsFlow):
                         mode=selector.NumberSelectorMode.BOX,
                     )
                 ),
+                vol.Required(CONF_TRIP_WATCH): selector.BooleanSelector(),
                 vol.Required(CONF_NOTIFY_PRICE_CHANGE): selector.BooleanSelector(),
                 vol.Optional(CONF_SESSION_ENTITY): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="sensor")
