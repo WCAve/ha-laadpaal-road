@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
+# De enige status waarbij je er echt terecht kunt (AVAILABLE in de API).
+FREE_STATE = "Vrij"
 # Statussen van onze socket-sensor die "bezet" betekenen.
 BUSY_STATES = {"Bezet", "Geblokkeerd"}
 # Sessie-entiteit: deze waarden betekenen "geen sessie".
@@ -187,9 +189,10 @@ def free_chance(
     """Per uur het deel van de tijd dat er minstens één socket vrij was.
 
     Bemonsterd per minuut. Een socket die jij bezette telt als vrij (zonder
-    jou was hij dat geweest). Minuten waarin een socket een onbekende status
-    had (bv. API plat) tellen niet mee; met minder dan 30 bekende minuten
-    krijgt het uur geen waarde.
+    jou was hij dat geweest). Alleen "Vrij" telt als vrij: een socket die
+    buiten gebruik, gereserveerd of onbekend is, is geen plek. Minuten waarin
+    een sensor geen waarde had (bv. API plat) tellen niet mee; met minder dan
+    30 bekende minuten krijgt het uur geen waarde.
     """
     timelines: list[tuple[list[datetime], list[str]]] = []
     for rows in socket_rows.values():
@@ -213,7 +216,7 @@ def free_chance(
             if any(state in UNKNOWN_STATES for state in states):
                 continue
             known += 1
-            if mine_now or any(state not in BUSY_STATES for state in states):
+            if mine_now or FREE_STATE in states:
                 free += 1
         if known >= _MIN_KNOWN_MINUTES:
             result[hour] = round(free / known, 4)

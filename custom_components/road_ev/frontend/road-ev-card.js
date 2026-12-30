@@ -18,7 +18,7 @@
  */
 
 const DOMAIN = "road_ev";
-const CARD_VERSION = "2.13.0";
+const CARD_VERSION = "2.13.1";
 
 const DEFAULTS = {
   title: "Laadpalen",
@@ -390,9 +390,14 @@ class RoadEvCard extends HTMLElement {
     for (const r of rows) {
       const entry = r.chanceStatsId ? this._stats[r.chanceStatsId] : null;
       r.chanceHeat = entry && entry.status === "ok" ? entry.heatmap : null;
-      if (wantAdvice && r.chanceStatsId && !entry) {
-        const id = r.chanceStatsId;
-        queueMicrotask(() => this._loadStats(id)); // pas na het tekenen laden
+      // Laden, en verversen als het verouderd is: een dashboard kan dagen openstaan.
+      const wanted = new Set();
+      if (wantAdvice) wanted.add(r.chanceStatsId);
+      if (this._expanded.has(r.deviceId)) {
+        for (const id of [r.statsId, r.mineStatsId, r.chanceStatsId]) wanted.add(id);
+      }
+      for (const id of wanted) {
+        if (id && this._statsDue(id)) queueMicrotask(() => this._loadStats(id)); // pas na het tekenen
       }
     }
     const key = JSON.stringify([this._config, rows, [...this._expanded], this._statsVersion || 0, this._mode, this._selected]);
@@ -619,12 +624,20 @@ class RoadEvCard extends HTMLElement {
       </div>`;
   }
 
-  async _loadStats(entityId) {
+  /** Nog nooit geladen, of de laatste poging is te lang geleden. */
+  _statsDue(entityId) {
     const cached = this._stats[entityId];
-    if (cached && (cached.status === "loading" || (cached.status === "ok" && Date.now() - cached.fetchedAt < STATS_MAX_AGE_MS))) {
-      return;
-    }
-    this._stats[entityId] = { status: "loading" };
+    if (!cached) return true;
+    return !cached.loading && Date.now() - cached.fetchedAt >= STATS_MAX_AGE_MS;
+  }
+
+  /** Laad de statistiek. Bij verversen blijft de oude staan tot de nieuwe er
+   *  is, en ook als het verversen mislukt. `retry`: na een fout meteen opnieuw. */
+  async _loadStats(entityId, retry = false) {
+    const cached = this._stats[entityId];
+    if (!this._statsDue(entityId) && !(retry && cached.status === "error")) return;
+    const old = cached?.status === "ok" ? cached : null;
+    this._stats[entityId] = { ...(old || { status: "loading" }), loading: true };
     this._bumpStats();
     const end = new Date();
     const start = STATS_FROM;
@@ -644,7 +657,10 @@ class RoadEvCard extends HTMLElement {
         heatmap: buildHeatmap(result?.[entityId], 0.5, this._config.half_life_weeks, end),
       };
     } catch (err) {
-      this._stats[entityId] = { status: "error", error: err?.message || String(err) };
+      // Pas na STATS_MAX_AGE_MS opnieuw proberen, niet bij elke render.
+      this._stats[entityId] = old
+        ? { ...this._stats[entityId], loading: false, fetchedAt: Date.now() }
+        : { status: "error", fetchedAt: Date.now(), error: err?.message || String(err) };
     }
     this._bumpStats();
   }
@@ -716,9 +732,9 @@ class RoadEvCard extends HTMLElement {
       } else {
         this._expanded.add(row.deviceId);
         this._render();
-        this._loadStats(row.statsId);
-        if (row.mineStatsId) this._loadStats(row.mineStatsId);
-        if (row.chanceStatsId) this._loadStats(row.chanceStatsId);
+        this._loadStats(row.statsId, true);
+        if (row.mineStatsId) this._loadStats(row.mineStatsId, true);
+        if (row.chanceStatsId) this._loadStats(row.chanceStatsId, true);
       }
       return;
     }
