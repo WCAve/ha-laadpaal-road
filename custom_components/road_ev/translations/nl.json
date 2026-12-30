@@ -6,7 +6,8 @@
         "description": "Hoe wil je de laadpaal vinden?",
         "menu_options": {
           "search": "Zoeken op de kaart",
-          "manual": "Ik heb al een Location ID"
+          "manual": "Ik heb al een Location ID",
+          "chargemap": "Via Chargemap (bèta)"
         }
       },
       "search": {
@@ -46,6 +47,20 @@
           "name": "Naam van de laadpaal",
           "location_id": "Location ID"
         }
+      },
+      "chargemap": {
+        "title": "Laadpaal van Chargemap",
+        "description": "Voor palen die niet op de kaart staan. Chargemap is een andere, onofficiële bron en heeft geen prijzen.",
+        "data": {
+          "location_id": "Chargemap-nummer",
+          "name": "Naam",
+          "status_swapped": "Status omdraaien"
+        },
+        "data_description": {
+          "location_id": "Alleen het nummer, of een link waar pool_id in staat.",
+          "name": "Leeg laten om het adres als naam te gebruiken.",
+          "status_swapped": "Sommige palen melden een lege socket als buiten gebruik, en een bezette als beschikbaar. Zet dit aan als dat hier zo is."
+        }
       }
     },
     "error": {
@@ -55,7 +70,9 @@
       "no_chargers": "Geen laadpalen gevonden in dit gebied. Probeer een grotere cirkel of een andere plek.",
       "all_added": "Alle laadpalen in dit gebied zijn al toegevoegd.",
       "geocode_failed": "Kon het adres niet opzoeken bij OpenStreetMap. Probeer het later opnieuw of zet de pin zelf.",
-      "address_not_found": "Adres niet gevonden. Probeer het anders te schrijven, bijvoorbeeld met de plaatsnaam erbij."
+      "address_not_found": "Adres niet gevonden. Probeer het anders te schrijven, bijvoorbeeld met de plaatsnaam erbij.",
+      "invalid_chargemap": "Chargemap kent dit nummer niet.",
+      "cannot_connect_chargemap": "Chargemap is niet bereikbaar of gaf een onverwacht antwoord. Kijk in de logs van Home Assistant."
     },
     "abort": {
       "already_configured": "Deze laadlocatie is al toegevoegd."

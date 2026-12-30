@@ -19,7 +19,8 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
 from .api import RoadApiClient
-from .const import CARD_URL, CONF_LOCATION_ID, DOMAIN
+from .chargemap import ChargemapSource, is_chargemap
+from .const import CARD_URL, CONF_LOCATION_ID, CONF_STATUS_SWAPPED, DOMAIN
 from .coordinator import (
     RoadDataUpdateCoordinator,
     async_update_shared_issues,
@@ -62,8 +63,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoadConfigEntry) -> bool
     """Zet de integratie op via de config entry."""
     _async_backfill_unique_id(hass, entry)
 
-    hub = async_get_hub(hass, RoadApiClient(async_get_clientsession(hass)))
-    coordinator = RoadDataUpdateCoordinator(hass, entry, hub)
+    session = async_get_clientsession(hass)
+    if is_chargemap(entry.data[CONF_LOCATION_ID]):
+        source = ChargemapSource(session, entry.data.get(CONF_STATUS_SWAPPED, False))
+    else:
+        source = async_get_hub(hass, RoadApiClient(session))
+    coordinator = RoadDataUpdateCoordinator(hass, entry, source)
 
     # Haal direct de eerste dataset op; mislukt dit dan probeert HA het later opnieuw.
     await coordinator.async_config_entry_first_refresh()

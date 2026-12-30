@@ -15,6 +15,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 
 from .api import RoadApiClient, parse_location
+from .chargemap import is_chargemap
 from .const import CONF_LOCATION_ID, DOMAIN
 
 DATA_HUB = f"{DOMAIN}_hub"
@@ -70,6 +71,7 @@ class RoadLocationHub:
             entry.data[CONF_LOCATION_ID]
             for entry in self._hass.config_entries.async_entries(DOMAIN)
             if entry.disabled_by is None
+            and not is_chargemap(entry.data[CONF_LOCATION_ID])
         }
 
     async def _async_fetch(self, location_ids: list[str]) -> dict[str, Any]:
@@ -80,6 +82,7 @@ class RoadLocationHub:
         for entry in self._hass.config_entries.async_entries(DOMAIN):
             if (
                 entry.state is ConfigEntryState.LOADED
+                and entry.data[CONF_LOCATION_ID] in locations
                 and entry.data[CONF_LOCATION_ID] not in self._waiting
             ):
                 entry.runtime_data.coordinator.async_accept(locations)

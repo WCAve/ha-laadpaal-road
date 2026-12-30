@@ -39,6 +39,8 @@ Herhaal dit voor elke paal die je wilt volgen. Palen die je al hebt staan niet m
 
 Heb je al een Location ID, bijvoorbeeld van een eerdere installatie? Kies dan **Ik heb al een Location ID**. Het ID wordt meteen gecontroleerd.
 
+Staat een paal niet op de kaart, dan kan **Via Chargemap (bèta)** een uitkomst zijn. Je hebt het nummer van de locatie bij Chargemap nodig. Dit is een andere, onofficiële bron: prijzen ontbreken, de status wordt elke 2 minuten opgehaald, en niet elke paal wordt daar goed bijgehouden. Sommige palen melden een lege socket als buiten gebruik en een bezette als beschikbaar; zet dan **Status omdraaien** aan.
+
 > Vroeger moest je hiervoor een losse webtool achter een eigen Nginx reverse proxy hosten, omdat de API in de browser door CORS werd tegengehouden. Kon dat makkelijker? Ja. In my defense: I have no idea what I'm doing. Die tool is nu weg.
 
 ---
@@ -206,7 +208,7 @@ En dat gaat het een keer, want: onofficiële API.
 - **Eén keer per minuut.** De status wordt elke minuut opgehaald, voor al je palen in één verzoek. Een melding kan dus tot een minuut na het vrijkomen binnenkomen. Vaker vragen kan, maar dan is de kans groter dat we eruit gegooid worden.
 - **Geen sleutels of accounts.** De kaart-API heeft geen login nodig; er staan nergens wachtwoorden of API keys in deze repo.
 - **Tarieven.** De prijzen komen uit dezelfde data als de openbare laadpalenkaart. Wat je uiteindelijk écht betaalt via je laadpas kan afwijken; dat kunnen we hier niet zien. Heeft een paal per socket een ander tarief, dan toont de integratie dat van de eerste socket (en staat `verschilt_per_socket` op `true`).
-- **Wat er naar de API gaat.** Elke minuut alleen de Location ID's van je palen. Tijdens het zoeken bij het toevoegen ook een vak rond de plek die je kiest, standaard je thuislocatie, net als wanneer je over de openbare kaart scrollt.
+- **Wat er naar de API gaat.** Elke minuut alleen de Location ID's van je palen. Tijdens het zoeken bij het toevoegen ook een vak rond de plek die je kiest, standaard je thuislocatie, net als wanneer je over de openbare kaart scrollt. Alleen voor palen die je via Chargemap toevoegt, gaat het nummer van die paal naar Chargemap.
 - **Wat er naar OpenStreetMap gaat.** Alleen als je bij het toevoegen een adres typt: dat adres, één keer, om het op de kaart te zetten. Je thuislocatie staat al op de kaart, dus die hoef je nergens te typen.
 
 ---

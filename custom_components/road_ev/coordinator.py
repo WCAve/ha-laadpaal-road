@@ -18,7 +18,14 @@ from .api import (
     RoadLocationNotFoundError,
     parse_location,
 )
-from .const import CONF_LOCATION_ID, DOMAIN, SCAN_INTERVAL, UNREACHABLE_REPAIR_AFTER
+from .chargemap import ChargemapSource
+from .const import (
+    CHARGEMAP_SCAN_INTERVAL,
+    CONF_LOCATION_ID,
+    DOMAIN,
+    SCAN_INTERVAL,
+    UNREACHABLE_REPAIR_AFTER,
+)
 from .hub import RoadLocationHub
 
 if TYPE_CHECKING:
@@ -117,17 +124,22 @@ class RoadDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     config_entry: RoadConfigEntry
 
     def __init__(
-        self, hass: HomeAssistant, entry: RoadConfigEntry, hub: RoadLocationHub
+        self,
+        hass: HomeAssistant,
+        entry: RoadConfigEntry,
+        source: RoadLocationHub | ChargemapSource,
     ) -> None:
         """Initialiseer de coordinator."""
-        self.hub = hub
+        self.source = source
         self.location_id: str = entry.data[CONF_LOCATION_ID]
         super().__init__(
             hass,
             _LOGGER,
             config_entry=entry,
             name=f"{DOMAIN}_{self.location_id}",
-            update_interval=SCAN_INTERVAL,
+            update_interval=CHARGEMAP_SCAN_INTERVAL
+            if isinstance(source, ChargemapSource)
+            else SCAN_INTERVAL,
             always_update=False,
         )
 
@@ -139,7 +151,7 @@ class RoadDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Haal de volledige locatie-dictionary op (operator, geoLocation, evses)."""
         try:
-            data = await self.hub.async_get(self.location_id)
+            data = await self.source.async_get(self.location_id)
         except RoadLocationNotFoundError as err:
             self._set_problem()
             _create_issue(

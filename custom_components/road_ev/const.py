@@ -16,6 +16,15 @@ SCAN_INTERVAL: Final = timedelta(seconds=60)
 API_BASE_URL: Final = "https://api.road.io/1/map/"
 API_TIMEOUT: Final = 10
 
+# Chargemap, voor palen die niet op de kaart van Road staan
+CHARGEMAP_BASE_URL: Final = "https://map.chargemap.com/"
+CHARGEMAP_USER_AGENT: Final = (
+    "ha-road-ev (Home Assistant integration; https://github.com/WCAve/ha-laadpaal-road)"
+)
+CHARGEMAP_PREFIX: Final = "chargemap:"  # begin van het Location ID
+CHARGEMAP_SCAN_INTERVAL: Final = timedelta(minutes=2)
+CONF_STATUS_SWAPPED: Final = "status_swapped"
+
 
 # Laadpaal zoeken bij het toevoegen
 CONF_LOCATION: Final = "location"

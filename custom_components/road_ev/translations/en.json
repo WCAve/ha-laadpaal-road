@@ -6,7 +6,8 @@
         "description": "How do you want to find the charger?",
         "menu_options": {
           "search": "Search on the map",
-          "manual": "I already have a Location ID"
+          "manual": "I already have a Location ID",
+          "chargemap": "Via Chargemap (beta)"
         }
       },
       "search": {
@@ -46,6 +47,20 @@
           "name": "Charger name",
           "location_id": "Location ID"
         }
+      },
+      "chargemap": {
+        "title": "Charger from Chargemap",
+        "description": "For chargers that aren't on the map. Chargemap is a different, unofficial source and has no prices.",
+        "data": {
+          "location_id": "Chargemap number",
+          "name": "Name",
+          "status_swapped": "Swap the status"
+        },
+        "data_description": {
+          "location_id": "Just the number, or a link that contains pool_id.",
+          "name": "Leave empty to use the address.",
+          "status_swapped": "Some chargers report an empty socket as out of service, and an occupied one as available. Turn this on if that is the case here."
+        }
       }
     },
     "error": {
@@ -55,7 +70,9 @@
       "no_chargers": "No chargers found in this area. Try a larger circle or another spot.",
       "all_added": "All chargers in this area have already been added.",
       "geocode_failed": "Couldn't look up the address at OpenStreetMap. Try again later or move the pin yourself.",
-      "address_not_found": "Address not found. Try writing it differently, for example with the town name."
+      "address_not_found": "Address not found. Try writing it differently, for example with the town name.",
+      "invalid_chargemap": "Chargemap doesn't know this number.",
+      "cannot_connect_chargemap": "Chargemap can't be reached or gave an unexpected answer. Check the Home Assistant logs."
     },
     "abort": {
       "already_configured": "This charging location has already been added."

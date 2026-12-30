@@ -21,6 +21,7 @@ from .api import (
     RoadApiError,
     RoadLocationNotFoundError,
 )
+from .chargemap import ChargemapSource, location_id_from_input
 from .const import (
     CONF_ADDRESS,
     CONF_ANDROID_AUTO,
@@ -36,6 +37,7 @@ from .const import (
     CONF_NOTIFY_WHEN_TAKEN,
     CONF_PERSON,
     CONF_SESSION_ENTITY,
+    CONF_STATUS_SWAPPED,
     DEFAULT_NAME,
     DEFAULT_OPTIONS,
     DOMAIN,
@@ -107,8 +109,10 @@ class RoadConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Kies: zoeken op de kaart of zelf een Location ID invullen."""
-        return self.async_show_menu(step_id="user", menu_options=["search", "manual"])
+        """Kies: zoeken op de kaart, een Location ID of een paal van Chargemap."""
+        return self.async_show_menu(
+            step_id="user", menu_options=["search", "manual", "chargemap"]
+        )
 
     async def async_step_search(
         self, user_input: dict[str, Any] | None = None
@@ -299,11 +303,57 @@ class RoadConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_chargemap(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Een paal die niet op de kaart van Road staat, via Chargemap."""
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            location_id = location_id_from_input(user_input[CONF_LOCATION_ID])
+            if location_id is None:
+                errors[CONF_LOCATION_ID] = "invalid_chargemap"
+            else:
+                await self.async_set_unique_id(location_id)
+                self._abort_if_unique_id_configured()
+                source = ChargemapSource(async_get_clientsession(self.hass))
+                try:
+                    location = await source.async_get(location_id)
+                except RoadLocationNotFoundError:
+                    errors[CONF_LOCATION_ID] = "invalid_chargemap"
+                except RoadApiError as err:
+                    _LOGGER.warning("Chargemap gaf geen bruikbaar antwoord: %s", err)
+                    errors["base"] = "cannot_connect_chargemap"
+                else:
+                    name = (user_input.get(CONF_NAME) or "").strip()
+                    return self._async_create(
+                        name or _address(location),
+                        location_id,
+                        {CONF_STATUS_SWAPPED: user_input[CONF_STATUS_SWAPPED]},
+                    )
+
+        return self.async_show_form(
+            step_id="chargemap",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Required(CONF_LOCATION_ID): str,
+                        vol.Optional(CONF_NAME): str,
+                        vol.Required(CONF_STATUS_SWAPPED, default=False): bool,
+                    }
+                ),
+                user_input,
+            ),
+            errors=errors,
+        )
+
     @callback
-    def _async_create(self, name: str, location_id: str) -> ConfigFlowResult:
+    def _async_create(
+        self, name: str, location_id: str, extra: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         return self.async_create_entry(
             title=name,
-            data={CONF_NAME: name, CONF_LOCATION_ID: location_id},
+            data={CONF_NAME: name, CONF_LOCATION_ID: location_id, **(extra or {})},
             # Neem de meldingsinstellingen van je vorige laadpaal over.
             options=_options_from_other_entries(self.hass),
         )
