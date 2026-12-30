@@ -113,11 +113,24 @@ Wil je er zelf iets mee: er gaat ook een event `road_ev_price_changed` uit, met 
 
 ---
 
+## Android Auto: tik en rijden
+
+Tik in de auto op een laadpaal en de navigatie start. Je ziet er meteen bij hoeveel plekken er vrij zijn.
+
+- **Via Favorieten** (handigst): zet in de Home Assistant app bij de instellingen voor Android Auto je palen bij de favorieten. Kies de sensor die gewoon zo heet als de paal.
+- **Via Navigatie**: open Home Assistant in Android Auto en kies **Navigatie**. Daar staan al je palen vanzelf, op alfabet, samen met je zones.
+
+Je auto bepaalt hoeveel er op het scherm passen; de rest valt weg. Heb je veel palen, gebruik dan de favorieten.
+
+De palen staan hierdoor ook op de standaardkaart van Home Assistant. Liever niet? Maak dan een eigen kaart met alleen de entiteiten die je wilt zien.
+
+---
+
 ## Entiteiten per laadpaal
 
 | Entiteit | Wat |
 |---|---|
-| `sensor.<paal>_beschikbaarheid` | De hoofdsensor: "1 van de 2 vrij", met attributen `vrije_plekken` en `totale_plekken`. Heet gewoon zoals de paal (zie hieronder). Bij nieuw toegevoegde palen is het entity ID `sensor.<paal>` |
+| `sensor.<paal>_beschikbaarheid` | De hoofdsensor: "1 van de 2 vrij", met attributen `vrije_plekken`, `totale_plekken`, `latitude` en `longitude`. Heet gewoon zoals de paal (zie hieronder). Bij nieuw toegevoegde palen is het entity ID `sensor.<paal>` |
 | `sensor.<paal>_prijs` | Prijs per kWh incl. btw die nú geldt (dag- en nachttarieven worden elke minuut bijgewerkt). Attributen: `starttarief`, `blokkeertarief` en `verschilt_per_socket` |
 | `sensor.<paal>_starttarief` | Vast bedrag per sessie. Bestaat alleen als de paal er een heeft |
 | `sensor.<paal>_blokkeertarief` | Prijs per uur zodra het blokkeertarief gaat tellen, met attributen als `gratis_minuten` en `tijden`. Bestaat alleen als de paal er een heeft |

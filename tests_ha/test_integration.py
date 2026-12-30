@@ -3,6 +3,7 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import CoreState, State
 from homeassistant.exceptions import HomeAssistantError
@@ -264,3 +265,41 @@ async def test_removing_a_charger_clears_its_statistics(hass, api, add_charger):
         await hass.config_entries.async_remove(entry.entry_id)
         await hass.async_block_till_done()
     clear.assert_called_once_with(all_statistic_ids(entry.entry_id))
+
+
+# ------------------------------------------------------------- Android Auto
+
+
+async def test_only_the_main_sensor_has_coordinates(hass, api, add_charger):
+    """De app wil getallen; de API levert [lon, lat]."""
+    api.add("a", socket(1))
+    api.locations["a"]["geoLocation"] = {"coordinates": ["5.96263", 52.19559]}
+    await add_charger("a")
+    located = [s for s in hass.states.async_all("sensor") if "latitude" in s.attributes]
+    assert len(located) == 1
+    attrs = located[0].attributes
+    assert attrs["vrije_plekken"] == attrs["totale_plekken"] == 1
+    assert (attrs["latitude"], attrs["longitude"]) == (52.19559, 5.96263)
+    assert isinstance(attrs["latitude"], float)
+    assert isinstance(attrs["longitude"], float)
+
+
+@pytest.mark.parametrize(
+    "geo",
+    [
+        None,
+        {},
+        {"coordinates": []},
+        {"coordinates": [5.0]},
+        {"coordinates": ["x", None]},
+    ],
+)
+async def test_no_coordinates_without_a_valid_place(hass, api, add_charger, geo):
+    api.add("a", socket(1))
+    api.locations["a"]["geoLocation"] = geo
+    await add_charger("a")
+    main = [
+        s for s in hass.states.async_all("sensor") if "vrije_plekken" in s.attributes
+    ]
+    assert len(main) == 1
+    assert not {"latitude", "longitude"} & set(main[0].attributes)

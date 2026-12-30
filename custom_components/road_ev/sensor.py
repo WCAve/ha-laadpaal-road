@@ -25,7 +25,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from . import RoadConfigEntry
 from .const import DOMAIN
 from .coordinator import RoadDataUpdateCoordinator
-from .data import evses, free_count
+from .data import coordinates, evses, free_count
 from .entity import RoadEntity
 from .tariff import evaluate, tariffs_differ
 
@@ -295,10 +295,16 @@ class RoadAvailabilitySensor(RoadBaseEntity):
         return f"{free} van de {total} vrij"
 
     @property
-    def extra_state_attributes(self) -> dict[str, int]:
-        """Getallen voor automatiseringen en de radar-template."""
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Getallen voor automatiseringen, de radar-template en navigatie."""
         free, total = self._counts()
-        return {"vrije_plekken": free, "totale_plekken": total}
+        attrs: dict[str, Any] = {"vrije_plekken": free, "totale_plekken": total}
+        # Met deze twee (als getal) start een tik in Android Auto de navigatie.
+        # Alleen op deze sensor: elke sensor met coördinaten komt in de auto in
+        # de lijst Navigatie en op de kaart van Home Assistant.
+        if coords := coordinates(self.coordinator.data):
+            attrs["latitude"], attrs["longitude"] = coords
+        return attrs
 
 
 class RoadFreeSocketsSensor(RoadBaseEntity):

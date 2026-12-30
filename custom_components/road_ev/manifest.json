@@ -15,5 +15,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/WCAve/ha-laadpaal-road/issues",
   "requirements": [],
-  "version": "2.13.2"
+  "version": "2.14.0b2"
 }
