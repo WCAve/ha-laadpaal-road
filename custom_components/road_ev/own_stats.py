@@ -32,11 +32,18 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_SESSION_ENTITY, DOMAIN
 from .data import evses
-from .own_sessions import corrected_mean, free_chance, hourly_fractions, my_intervals
+from .own_sessions import (
+    corrected_mean,
+    free_chance,
+    hourly_fractions,
+    known_since,
+    my_intervals,
+)
 
 try:  # HA 2025.x+: mean_type vervangt has_mean
     from homeassistant.components.recorder.models import StatisticMeanType
@@ -53,6 +60,24 @@ _LOGGER = logging.getLogger(__name__)
 
 BACKFILL_MAX = timedelta(days=60)
 RECENT_WINDOW = timedelta(hours=24)
+# Kort na het vastzetten van de socket-volgorde kijken we verder terug, zodat
+# sessies van daarvóór in hun geheel te zien (en dus te herkennen) zijn.
+AFTER_FIX_WINDOW = timedelta(days=7)
+AFTER_FIX_PERIOD = timedelta(days=2)
+
+
+def sockets_storage_key(entry_id: str) -> str:
+    """Opslagsleutel: sinds wanneer de sockets op vaste volgorde staan."""
+    return f"{DOMAIN}.{entry_id}.sockets"
+
+
+def all_statistic_ids(entry_id: str) -> list[str]:
+    """Alle eigen statistieken van één laadpaal."""
+    return [
+        statistic_id(entry_id),
+        chance_statistic_id(entry_id),
+        mine_statistic_id(entry_id),
+    ]
 
 
 def statistic_id(entry_id: str) -> str:
@@ -88,6 +113,7 @@ class RoadOwnSessionStats:
         self.statistic_id = statistic_id(entry.entry_id)
         self.mine_statistic_id = mine_statistic_id(entry.entry_id)
         self.chance_statistic_id = chance_statistic_id(entry.entry_id)
+        self.fixed_since: datetime | None = None
         self.last_run: datetime | None = None
         self.last_hours_written = 0
         self.last_hours_corrected = 0
@@ -97,6 +123,17 @@ class RoadOwnSessionStats:
     def session_entity(self) -> str | None:
         """De gekozen sessie-entiteit, of None (dan doet dit niets)."""
         return self.watcher.options.get(CONF_SESSION_ENTITY) or None
+
+    async def async_load(self) -> None:
+        """Onthoud vanaf wanneer de sockets op vaste volgorde staan (v2.13.2)."""
+        store: Store[dict[str, str]] = Store(
+            self.hass, 1, sockets_storage_key(self.entry.entry_id)
+        )
+        stored = await store.async_load() or {}
+        self.fixed_since = dt_util.parse_datetime(stored.get("fixed_since") or "")
+        if self.fixed_since is None:
+            self.fixed_since = dt_util.utcnow()
+            await store.async_save({"fixed_since": self.fixed_since.isoformat()})
 
     @callback
     def async_start(self) -> None:
@@ -137,7 +174,12 @@ class RoadOwnSessionStats:
         last_complete = now.replace(minute=0, second=0, microsecond=0) - timedelta(
             hours=1
         )
-        start = now - (BACKFILL_MAX if full else RECENT_WINDOW)
+        window = RECENT_WINDOW
+        if full:
+            window = BACKFILL_MAX
+        elif self.fixed_since and now - self.fixed_since < AFTER_FIX_PERIOD:
+            window = AFTER_FIX_WINDOW
+        start = now - window
         start = start.replace(minute=0, second=0, microsecond=0)
         recorder = get_instance(self.hass)
 
@@ -182,6 +224,7 @@ class RoadOwnSessionStats:
                 socket_states,
                 sockets,
                 last_complete + timedelta(hours=1),
+                self.fixed_since,
             )
             if session_entity
             else []
@@ -210,6 +253,15 @@ class RoadOwnSessionStats:
             )
         self.last_run = now
         self.last_chance_hours = len(chance)
+        # Alleen uren waarvan de geschiedenis er nog is. Zonder geschiedenis
+        # lijkt het alsof je er nooit stond, en dat zou eerder berekende uren
+        # overschrijven.
+        sessions_known = known_since(states.get(session_entity, []))
+        rows = [
+            r
+            for r in rows
+            if sessions_known and _start(r) >= sessions_known and _start(r) in chance
+        ]
         if not session_entity or not rows:
             return
 
@@ -260,12 +312,17 @@ class RoadOwnSessionStats:
         }
         if StatisticMeanType is not None:
             meta["mean_type"] = StatisticMeanType.ARITHMETIC
-        return meta  # type: ignore[return-value]
+        # Oudere HA-versies weigeren velden die ze niet kennen (bv. unit_class).
+        known = StatisticMetaData.__annotations__
+        return {k: v for k, v in meta.items() if k in known}  # type: ignore[return-value]
 
     def as_dict(self) -> dict[str, Any]:
         """Voor diagnostiek."""
         return {
             "session_entity": self.session_entity,
+            "sockets_fixed_since": self.fixed_since.isoformat()
+            if self.fixed_since
+            else None,
             "statistic_id": self.statistic_id,
             "mine_statistic_id": self.mine_statistic_id,
             "chance_statistic_id": self.chance_statistic_id,

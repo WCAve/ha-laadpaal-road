@@ -9,6 +9,7 @@ from typing import Any
 import aiohttp
 
 from .const import API_BASE_URL, API_TIMEOUT
+from .data import with_sorted_evses
 
 _HEADERS = {
     "Content-Type": "application/json",
@@ -54,6 +55,17 @@ def distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 6371e3 * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
+def parse_location(location_id: str, locations: dict[str, Any]) -> dict[str, Any]:
+    """Eén gecontroleerde locatie, met de sockets op vaste volgorde."""
+    location = locations.get(location_id)
+    if location is None:
+        raise RoadLocationNotFoundError(f"Geen locatie gevonden voor ID {location_id}")
+    sockets = location.get("evses")
+    if not isinstance(sockets, list) or not all(isinstance(e, dict) for e in sockets):
+        raise RoadFormatError("Locatie in de API heeft geen 'evses' lijst")
+    return with_sorted_evses(location)
+
+
 class RoadApiClient:
     """Minimale client voor de (onofficiële) kaart-API."""
 
@@ -78,22 +90,30 @@ class RoadApiClient:
             raise RoadConnectionError("Onverwacht antwoord van de API")
         return result
 
+    async def async_get_locations(self, location_ids: list[str]) -> dict[str, Any]:
+        """Haal meerdere locaties op, per ID. Onbekende ID's ontbreken."""
+        found: dict[str, Any] = {}
+        for start in range(0, len(location_ids), _LOCATIONS_BATCH):
+            batch = location_ids[start : start + _LOCATIONS_BATCH]
+            result = await self._post("locations", {"ids": batch})
+            if "data" not in result:
+                raise RoadFormatError("Antwoord van de API bevat geen 'data'")
+            data = result["data"] or []
+            if not isinstance(data, list) or not all(
+                isinstance(location, dict) for location in data
+            ):
+                raise RoadFormatError("'data' in de API is geen lijst met locaties")
+            if len(batch) == 1 and data:
+                found[batch[0]] = data[0]
+                continue
+            found.update({str(location.get("id")): location for location in data})
+        return found
+
     async def async_get_location(self, location_id: str) -> dict[str, Any]:
         """Haal één locatie op, inclusief operator, geoLocation en evses."""
-        result = await self._post("locations", {"ids": [location_id]})
-        if "data" not in result:
-            raise RoadFormatError("Antwoord van de API bevat geen 'data'")
-        data = result["data"]
-        if not data:
-            raise RoadLocationNotFoundError(
-                f"Geen locatie gevonden voor ID {location_id}"
-            )
-        location = data[0] if isinstance(data, list) else None
-        if not isinstance(location, dict) or not isinstance(
-            location.get("evses"), list
-        ):
-            raise RoadFormatError("Locatie in de API heeft geen 'evses' lijst")
-        return location
+        return parse_location(
+            location_id, await self.async_get_locations([location_id])
+        )
 
     async def async_search(
         self, latitude: float, longitude: float, radius_m: float

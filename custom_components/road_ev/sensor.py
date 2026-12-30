@@ -229,7 +229,7 @@ class RoadStartFeeSensor(RoadTariffEntity):
         return evaluate(self.coordinator.data).start_fee
 
 
-class RoadBlockingFeeSensor(RoadBaseEntity):
+class RoadBlockingFeeSensor(RoadTariffEntity):
     """Prijs per uur die na een gratis periode gaat tellen."""
 
     _attr_name = "Blokkeertarief"

@@ -68,6 +68,9 @@ ARRIVAL_RADIUS_M: Final = 200
 # laadwensen die binnen deze tijd daarna worden aangezet als "al geregeld".
 GROUP_ARM_GRACE: Final = timedelta(seconds=10)
 
+# Kon een "vrij"-melding nergens afgeleverd worden: zo snel opnieuw proberen.
+NOTIFY_RETRY_AFTER: Final = timedelta(seconds=60)
+
 # Reparatiemeldingen: pas melden als de API zo lang onbereikbaar is.
 UNREACHABLE_REPAIR_AFTER: Final = timedelta(minutes=30)
 

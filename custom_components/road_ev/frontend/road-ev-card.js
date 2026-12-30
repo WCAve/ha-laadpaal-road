@@ -18,7 +18,7 @@
  */
 
 const DOMAIN = "road_ev";
-const CARD_VERSION = "2.13.1";
+const CARD_VERSION = "2.13.2";
 
 const DEFAULTS = {
   title: "Laadpalen",
@@ -40,6 +40,11 @@ const WEEKDAYS_FULL = ["Maandag", "Dinsdag", "Woensdag", "Donderdag", "Vrijdag",
 const STATS_FROM = new Date(2000, 0, 1); // alles wat er is
 const STATS_MAX_AGE_MS = 30 * 60 * 1000;
 const WEEK_MS = 7 * 24 * 3600 * 1000;
+// Bij verversen alleen de laatste dagen ophalen: de integratie rekent de
+// afgelopen 24 uur steeds opnieuw uit (vlak na v2.13.2 de afgelopen week).
+const STATS_REFRESH_MS = 8 * 24 * 3600 * 1000;
+
+const pointTime = (p) => (typeof p.start === "number" ? p.start : Date.parse(p.start));
 
 /** Uurstatistiek -> gemiddelde per weekdag x uur. Met een halveringstijd
  *  telt een week die zoveel weken oud is half zo zwaar mee, zodat recente
@@ -56,7 +61,7 @@ function buildHeatmap(points, threshold = 0.5, halfLifeWeeks = 0, now = new Date
   const hl = Number(halfLifeWeeks) > 0 ? Number(halfLifeWeeks) * WEEK_MS : 0;
   for (const p of points || []) {
     if (p.mean == null) continue;
-    const start = new Date(typeof p.start === "number" ? p.start : Date.parse(p.start));
+    const start = new Date(pointTime(p));
     if (Number.isNaN(start.getTime())) continue;
     const wd = (start.getDay() + 6) % 7; // maandag = 0
     const h = start.getHours();
@@ -640,7 +645,7 @@ class RoadEvCard extends HTMLElement {
     this._stats[entityId] = { ...(old || { status: "loading" }), loading: true };
     this._bumpStats();
     const end = new Date();
-    const start = STATS_FROM;
+    const start = old?.points.length ? new Date(end - STATS_REFRESH_MS) : STATS_FROM;
     try {
       const result = await this._hass.callWS({
         type: "recorder/statistics_during_period",
@@ -650,11 +655,13 @@ class RoadEvCard extends HTMLElement {
         period: "hour",
         types: ["mean"],
       });
+      const kept = old ? old.points.filter((p) => pointTime(p) < start.getTime()) : [];
+      const points = [...kept, ...(result?.[entityId] || [])];
       this._stats[entityId] = {
         status: "ok",
         fetchedAt: Date.now(),
-        points: result?.[entityId] || [],
-        heatmap: buildHeatmap(result?.[entityId], 0.5, this._config.half_life_weeks, end),
+        points,
+        heatmap: buildHeatmap(points, 0.5, this._config.half_life_weeks, end),
       };
     } catch (err) {
       // Pas na STATS_MAX_AGE_MS opnieuw proberen, niet bij elke render.
@@ -693,7 +700,9 @@ class RoadEvCard extends HTMLElement {
       if (allOn) {
         this._hass.callService("switch", "turn_off", { entity_id: wishRows.map((r) => r.charge_wish) });
       } else {
-        this._armInOrder(wishRows.filter((r) => !r.wishOn).map((r) => r.charge_wish));
+        // Dichtstbijzijnde eerst, hoe de kaart ook gesorteerd is.
+        const byDistance = (a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity) || 0;
+        this._armInOrder(wishRows.filter((r) => !r.wishOn).sort(byDistance).map((r) => r.charge_wish));
       }
       return;
     }

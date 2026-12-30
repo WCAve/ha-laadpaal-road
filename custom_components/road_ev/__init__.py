@@ -7,6 +7,7 @@ from pathlib import Path
 
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.recorder import get_instance
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -19,8 +20,13 @@ from homeassistant.loader import async_get_integration
 
 from .api import RoadApiClient
 from .const import CARD_URL, CONF_LOCATION_ID, DOMAIN
-from .coordinator import RoadDataUpdateCoordinator, location_gone_issue_id
-from .own_stats import RoadOwnSessionStats
+from .coordinator import (
+    RoadDataUpdateCoordinator,
+    async_update_shared_issues,
+    location_gone_issue_id,
+)
+from .hub import async_get_hub
+from .own_stats import RoadOwnSessionStats, all_statistic_ids, sockets_storage_key
 from .price_watch import RoadPriceWatcher, storage_key
 from .watcher import RoadWatcher
 
@@ -56,8 +62,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoadConfigEntry) -> bool
     """Zet de integratie op via de config entry."""
     _async_backfill_unique_id(hass, entry)
 
-    api = RoadApiClient(async_get_clientsession(hass))
-    coordinator = RoadDataUpdateCoordinator(hass, entry, api)
+    hub = async_get_hub(hass, RoadApiClient(async_get_clientsession(hass)))
+    coordinator = RoadDataUpdateCoordinator(hass, entry, hub)
 
     # Haal direct de eerste dataset op; mislukt dit dan probeert HA het later opnieuw.
     await coordinator.async_config_entry_first_refresh()
@@ -66,6 +72,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoadConfigEntry) -> bool
     watcher.async_start()
     await RoadPriceWatcher(hass, entry, coordinator, watcher).async_start()
     own_stats = RoadOwnSessionStats(hass, entry, coordinator, watcher)
+    await own_stats.async_load()
 
     entry.runtime_data = RoadData(
         coordinator=coordinator, watcher=watcher, own_stats=own_stats
@@ -91,9 +98,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: RoadConfigEntry) -> boo
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: RoadConfigEntry) -> None:
-    """Laadpaal verwijderd: ruim zijn reparatiemelding en bewaard tarief op."""
+    """Laadpaal verwijderd: ruim meldingen, opslag en eigen statistieken op."""
     ir.async_delete_issue(hass, DOMAIN, location_gone_issue_id(entry.entry_id))
-    await Store(hass, 1, storage_key(entry.entry_id)).async_remove()
+    async_update_shared_issues(hass)
+    for key in (storage_key(entry.entry_id), sockets_storage_key(entry.entry_id)):
+        await Store(hass, 1, key).async_remove()
+    get_instance(hass).async_clear_statistics(all_statistic_ids(entry.entry_id))
 
 
 async def _async_register_card(hass: HomeAssistant) -> None:

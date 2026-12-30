@@ -39,7 +39,11 @@ INACTIVE_SESSION_STATES = {
     "none",
     "off",
 }
+UNKNOWN_STATES = {"unavailable", "unknown", ""}
 _MIN_CODE_LENGTH = 6
+# Onderbrekingen tot zo lang knippen een sessie of bezet-periode niet door.
+MAX_GAP = timedelta(hours=1)
+_CLEARLY_BETTER = timedelta(minutes=5)
 
 
 class StateLike(Protocol):
@@ -99,37 +103,115 @@ def match_socket(outlet: Any, evses: Sequence[dict[str, Any]]) -> int | None:
     return None
 
 
+def _is_unknown(state: Any) -> bool:
+    return str(state).strip().lower() in UNKNOWN_STATES
+
+
 def session_intervals(
     rows: Iterable[StateLike], end: datetime
 ) -> list[tuple[Interval, str]]:
-    """(tijdvak, outlet) waarin de sessie-entiteit een actieve sessie meldde."""
+    """(tijdvak, outlet) per sessie die de sessie-entiteit meldde.
+
+    Een korte onderbreking (Home Assistant herstart, API even plat) knipt een
+    sessie niet in tweeën.
+    """
     result: list[tuple[Interval, str]] = []
-    rows = sorted(rows, key=lambda r: r.last_updated)
-    for i, row in enumerate(rows):
-        outlet = (row.attributes or {}).get("outlet_name")
-        if not outlet or str(row.state).strip().lower() in INACTIVE_SESSION_STATES:
+    current: tuple[datetime, str, Any] | None = None  # start, outlet, sessie-id
+    lost_at: datetime | None = None  # sinds wanneer de status onbekend is
+
+    def close(at: datetime) -> None:
+        nonlocal current, lost_at
+        stop = lost_at or at
+        if current and stop > current[0]:
+            result.append((Interval(current[0], stop), current[1]))
+        current = lost_at = None
+
+    for row in sorted(rows, key=lambda r: r.last_updated):
+        if _is_unknown(row.state):
+            lost_at = lost_at or row.last_updated
             continue
-        stop = rows[i + 1].last_updated if i + 1 < len(rows) else end
-        if stop > row.last_updated:
-            result.append((Interval(row.last_updated, stop), str(outlet)))
+        attributes = row.attributes or {}
+        outlet = attributes.get("outlet_name")
+        active = (
+            bool(outlet)
+            and str(row.state).strip().lower() not in INACTIVE_SESSION_STATES
+        )
+        same = (
+            active
+            and current is not None
+            and current[1:] == (str(outlet), attributes.get("session_id"))
+            and (lost_at is None or row.last_updated - lost_at <= MAX_GAP)
+        )
+        if same:
+            lost_at = None
+            continue
+        close(row.last_updated)
+        if active:
+            current = (row.last_updated, str(outlet), attributes.get("session_id"))
+    close(end)
     return result
 
 
 def busy_intervals(rows: Iterable[StateLike], end: datetime) -> list[Interval]:
-    """Aaneengesloten tijdvakken waarin een socket bezet was."""
+    """Aaneengesloten tijdvakken waarin een socket bezet was.
+
+    Was hij voor én na een korte onderbreking bezet, dan telt dat als één tijdvak.
+    """
     result: list[Interval] = []
-    rows = sorted(rows, key=lambda r: r.last_changed)
     start: datetime | None = None
-    for row in rows:
+    lost_at: datetime | None = None
+    for row in sorted(rows, key=lambda r: r.last_changed):
+        if _is_unknown(row.state):
+            lost_at = lost_at or row.last_changed
+            continue
         busy = row.state in BUSY_STATES
+        gap_ok = lost_at is None or row.last_changed - lost_at <= MAX_GAP
+        if start is not None and not (busy and gap_ok):
+            result.append(Interval(start, lost_at or row.last_changed))
+            start = None
         if busy and start is None:
             start = row.last_changed
-        elif not busy and start is not None:
-            result.append(Interval(start, row.last_changed))
-            start = None
-    if start is not None and end > start:
-        result.append(Interval(start, end))
+        lost_at = None
+    if start is not None and (stop := lost_at or end) > start:
+        result.append(Interval(start, stop))
     return result
+
+
+def _clip(
+    intervals: Iterable[Interval], start: datetime | None, end: datetime | None
+) -> list[Interval]:
+    """Alleen het deel van de tijdvakken tussen start en end."""
+    clipped = [
+        Interval(max(i.start, start or i.start), min(i.end, end or i.end))
+        for i in intervals
+    ]
+    return [i for i in clipped if i.end > i.start]
+
+
+def _best_socket(
+    session: Interval, busy: dict[int, list[Interval]], expected: int
+) -> int:
+    """De socket waarvan een bezet-periode het best op de sessie past.
+
+    Alleen voor geschiedenis van vóór v2.13.2, toen de sockets nog van plek
+    wisselden. De socket die volgens het ID klopt wint, tenzij een andere
+    duidelijk beter past.
+    """
+
+    def mismatch(index: int) -> timedelta:
+        return min(
+            (
+                abs(b.start - session.start) + abs(b.end - session.end)
+                for b in busy[index]
+                if b.overlaps(session)
+            ),
+            default=timedelta.max,
+        )
+
+    best = min(busy, key=mismatch, default=expected)
+    if expected in busy and mismatch(expected) - mismatch(best) <= _CLEARLY_BETTER:
+        return expected
+    return best
 
 
 def my_intervals(
@@ -137,20 +219,41 @@ def my_intervals(
     socket_rows: dict[int, Iterable[StateLike]],
     evses: Sequence[dict[str, Any]],
     end: datetime,
+    fixed_since: datetime | None = None,
 ) -> list[Interval]:
-    """Bezet-periodes van jouw socket die overlappen met jouw sessies."""
-    sessions_per_socket: dict[int, list[Interval]] = {}
+    """Bezet-periodes van jouw socket die overlappen met jouw sessies.
+
+    Vanaf `fixed_since` staan de sockets op vaste volgorde en is het ID
+    leidend. Daarvóór kon "Socket 1" een andere socket zijn, en kijken we welke
+    qua tijden bij je sessie past. None = altijd op vaste volgorde.
+    """
+    sessions: list[tuple[Interval, int]] = []
     for interval, outlet in session_intervals(session_rows, end):
         index = match_socket(outlet, evses)
         if index is not None:
-            sessions_per_socket.setdefault(index, []).append(interval)
+            sessions.append((interval, index))
+    busy = {index: busy_intervals(rows, end) for index, rows in socket_rows.items()}
 
-    mine: list[Interval] = []
-    for index, sessions in sessions_per_socket.items():
-        for busy in busy_intervals(socket_rows.get(index, []), end):
-            if any(busy.overlaps(session) for session in sessions):
-                mine.append(busy)
-    return mine
+    mine: dict[tuple[int, Interval], None] = {}  # geordend en zonder dubbelen
+    eras: list[tuple[datetime | None, datetime | None, bool]] = [
+        (fixed_since, None, False)
+    ]
+    if fixed_since is not None:
+        eras.insert(0, (None, fixed_since, True))
+    for start, stop, guess in eras:
+        era_busy = {index: _clip(found, start, stop) for index, found in busy.items()}
+        for interval, index in sessions:
+            for session in _clip([interval], start, stop):
+                socket = _best_socket(session, era_busy, index) if guess else index
+                for found in era_busy.get(socket, []):
+                    if found.overlaps(session):
+                        mine[(socket, found)] = None
+    return sorted((i for _, i in mine), key=lambda i: i.start)
+
+
+def known_since(rows: Iterable[StateLike]) -> datetime | None:
+    """Vanaf wanneer een entiteit een echte waarde heeft in de geschiedenis."""
+    return min((r.last_updated for r in rows if not _is_unknown(r.state)), default=None)
 
 
 def hourly_fractions(
@@ -177,7 +280,6 @@ def corrected_mean(base_mean: float, mine: float, total: int | None) -> float:
     return round(value, 4)
 
 
-UNKNOWN_STATES = {"unavailable", "unknown", ""}
 _MIN_KNOWN_MINUTES = 30
 
 

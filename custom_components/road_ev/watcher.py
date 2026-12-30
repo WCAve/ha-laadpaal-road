@@ -11,6 +11,9 @@ Werking per laadpaal (config entry):
   bij de paal, dan ben jij het zelf en komt er geen melding.
 * De laadwens gaat uit: na de melding (optie), na X uur (optie), via de
   "Stop" knop in de melding, of als jij bij de paal aankomt en hem bezet.
+* Lukt het versturen nergens, dan blijft de laadwens aan en proberen we het na
+  een minuut opnieuw. Zonder ingesteld meldingsdoel komt de melding in Home
+  Assistant zelf terecht.
 * Meerdere palen tegelijk (optie, standaard aan): de eerste paal die vrij
   komt meldt zich, en de laadwensen op de andere palen gaan dan uit. Zo krijg
   je één melding voor "maakt niet uit welke, als er maar plek is".
@@ -23,10 +26,10 @@ from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 from homeassistant.util.location import distance
 
@@ -46,6 +49,7 @@ from .const import (
     FOLLOW_UP_WINDOW,
     GROUP_ARM_GRACE,
     NOTIFY_CHANNEL,
+    NOTIFY_RETRY_AFTER,
     TARGET_PERSISTENT,
 )
 from .data import coordinates, evses, free_count
@@ -83,6 +87,7 @@ class RoadWatcher:
         self._free_since: datetime | None = None
         self._notified = False
         self._follow_until: datetime | None = None
+        self._user_changes = 0  # teller: heeft iemand intussen aan/uit gezet?
         self._unsub_recheck: CALLBACK_TYPE | None = None
         self._unsub_expire: CALLBACK_TYPE | None = None
         self._listeners: list[Callable[[], None]] = []
@@ -119,6 +124,11 @@ class RoadWatcher:
     def name(self) -> str:
         """Naam van de laadpaal zoals de gebruiker hem noemde."""
         return self.entry.title
+
+    @property
+    def notified(self) -> bool:
+        """Is er al gemeld dat de paal nu vrij is?"""
+        return self._notified
 
     @property
     def options(self) -> dict[str, Any]:
@@ -209,6 +219,7 @@ class RoadWatcher:
         """Zet de laadwens aan."""
         if self.armed:
             return
+        self._user_changes += 1
         # Net een "eerste vrije paal"-melding gehad (bv. alle bellen tegelijk
         # aangezet en er was er al één vrij)? Dan is deze wens al vervuld.
         group_at: datetime | None = self.hass.data.get(DATA_GROUP_NOTIFIED_AT)
@@ -242,6 +253,7 @@ class RoadWatcher:
         self._cancel_timers()
         self._free_since = None
         if stop_follow_up:
+            self._user_changes += 1
             self._follow_until = None
             self._notified = False
         if self.armed:
@@ -250,18 +262,41 @@ class RoadWatcher:
             self._update_listeners()
 
     @callback
-    def async_restore(self, expires_at: datetime | None) -> None:
-        """Herstel een actieve laadwens na een herstart (zonder te melden)."""
+    def async_restore(
+        self, expires_at: datetime | None, notified: bool | None = None
+    ) -> None:
+        """Herstel een actieve laadwens na een herstart.
+
+        `notified`: was er vóór de herstart al gemeld dat de paal vrij is?
+        None = onbekend (versie vóór 2.13.2).
+        """
+        if notified is None:
+            # Gaat de bel uit na een melding, dan is er nog niet gemeld.
+            notified = not self.options[CONF_DISARM_AFTER_NOTIFY]
+        if not self._rearm(expires_at):
+            return
+        self._notified = bool(notified and self.free)
+
+        # Kwam hij vrij tijdens de herstart, meld dat dan alsnog. Pas als HA
+        # klaar is met opstarten, want eerder bestaan de meldingsdiensten niet.
+        @callback
+        def _started(_hass: HomeAssistant) -> None:
+            self._handle_coordinator_update()
+
+        self.entry.async_on_unload(async_at_started(self.hass, _started))
+
+    @callback
+    def _rearm(self, expires_at: datetime | None) -> bool:
+        """Zet een eerdere laadwens weer aan, als die nog niet verlopen is."""
         if self.armed:
-            return
+            return False
         if expires_at is not None and expires_at <= dt_util.utcnow():
-            return
+            return False
         self.armed = True
         self.expires_at = expires_at
-        # Was de paal al vrij, dan is daar vóór de herstart al over gemeld.
-        self._notified = bool(self.free)
         self._schedule_expiry()
         self._update_listeners()
+        return True
 
     # ------------------------------------------------------------- triggers
 
@@ -287,7 +322,9 @@ class RoadWatcher:
                 if self._follow_until:
                     self._notify_taken()
                     self._follow_until = None
-            self._notified = False
+            if self._notified:
+                self._notified = False
+                self._update_listeners()
             return
 
         if not self.armed or self._notified:
@@ -323,6 +360,7 @@ class RoadWatcher:
                 f"{self.name}: er is in {_hours(hours)} geen plek vrijgekomen.",
                 stop_button=False,
                 car=True,
+                fallback=True,
             ),
             f"{DOMAIN} expired notification",
         )
@@ -342,20 +380,59 @@ class RoadWatcher:
             self._follow_until = dt_util.utcnow() + FOLLOW_UP_WINDOW
         title, message = self.free_message()
 
+        # Meteen uitzetten, zodat er maar één melding komt. Mislukt het
+        # versturen, dan gaan ze met dezelfde eindtijd weer aan.
+        stopped: list[tuple[RoadWatcher, datetime | None]] = []
         if self.options[CONF_DISARM_OTHERS]:
             self.hass.data[DATA_GROUP_NOTIFIED_AT] = dt_util.utcnow()
-            stopped = [w for w in self._other_watchers() if w.armed]
-            for other in stopped:
+            stopped = [(w, w.expires_at) for w in self._other_watchers() if w.armed]
+            for other, _ in stopped:
                 other.async_disarm()
             if stopped:
-                names = ", ".join(sorted(w.name for w in stopped))
+                names = ", ".join(sorted(w.name for w, _ in stopped))
                 message += f"\nLaadwens uitgezet voor: {names}."
-        self._run(
-            self.async_send(title, message, stop_button=True, car=True),
-            f"{DOMAIN} free notification",
-        )
+        expires_at = self.expires_at
         if self.options[CONF_DISARM_AFTER_NOTIFY]:
             self.async_disarm()
+        self._update_listeners()
+        self._run(
+            self._async_deliver_free(title, message, stopped, expires_at),
+            f"{DOMAIN} free notification",
+        )
+
+    async def _async_deliver_free(
+        self,
+        title: str,
+        message: str,
+        stopped: list[tuple[RoadWatcher, datetime | None]],
+        expires_at: datetime | None,
+    ) -> None:
+        """Verstuur de "vrij"-melding; draai alles terug als dat niet lukt."""
+        before = [(w, w._user_changes) for w, _ in stopped]
+        own_changes = self._user_changes
+        if await self.async_send(
+            title, message, stop_button=True, car=True, fallback=True
+        ):
+            return
+
+        self.hass.data.pop(DATA_GROUP_NOTIFIED_AT, None)
+        for (other, expires), (_, changes) in zip(stopped, before, strict=True):
+            if other._user_changes == changes:
+                other._rearm(expires)
+        if self._user_changes != own_changes:
+            return  # intussen met de hand aan- of uitgezet
+        self._notified = False
+        self._follow_until = None
+        self._rearm(expires_at)
+        if not self.armed:
+            return
+        # Hij was al lang genoeg vrij: niet opnieuw "minimaal X minuten" wachten.
+        self._free_since = dt_util.utc_from_timestamp(0)
+        self._cancel_recheck()
+        self._unsub_recheck = async_call_later(
+            self.hass, NOTIFY_RETRY_AFTER, self._handle_recheck
+        )
+        self._update_listeners()
 
     @callback
     def _notify_taken(self) -> None:
@@ -368,6 +445,7 @@ class RoadWatcher:
                 message,
                 stop_button=self.armed,
                 car=True,
+                fallback=True,
             ),
             f"{DOMAIN} taken notification",
         )
@@ -394,9 +472,20 @@ class RoadWatcher:
         raise_on_error: bool = False,
         car: bool = False,
         tag_suffix: str = "",
-    ) -> None:
-        """Stuur een melding naar alle ingestelde doelen."""
+        fallback: bool = False,
+    ) -> bool:
+        """Stuur een melding naar alle ingestelde doelen.
+
+        Geeft terug of hij minstens ergens is aangekomen. Met `fallback` komt
+        hij zonder ingestelde doelen in Home Assistant zelf terecht.
+        """
         targets: list[str] = self.options[CONF_NOTIFY_TARGETS]
+        if not targets and fallback:
+            targets = [TARGET_PERSISTENT]
+            message += (
+                "\n\nJe hebt nog geen meldingsdoel gekozen, daarom staat dit "
+                "alleen hier. Kies je telefoon bij Configureren van deze laadpaal."
+            )
         if not targets:
             if raise_on_error:
                 raise HomeAssistantError(
@@ -405,7 +494,7 @@ class RoadWatcher:
                     "EV Location Radar > Configureren."
                 )
             _LOGGER.debug("%s: geen meldingsdoelen ingesteld", self.name)
-            return
+            return False
 
         tag = f"{DOMAIN}_{self.entry.entry_id}{tag_suffix}"
         url = self.maps_url
@@ -453,7 +542,7 @@ class RoadWatcher:
                 await self.hass.services.async_call(
                     "notify", target, service_data, blocking=True
                 )
-            except (HomeAssistantError, vol.Invalid) as err:
+            except Exception as err:  # één kapot doel mag de rest niet tegenhouden
                 _LOGGER.warning(
                     "%s: melding naar %s mislukt: %s", self.name, target, err
                 )
@@ -461,6 +550,7 @@ class RoadWatcher:
 
         if raise_on_error and errors:
             raise HomeAssistantError("Melding mislukt voor " + "; ".join(errors))
+        return len(errors) < len(targets)
 
 
 def _hours(hours: float) -> str:

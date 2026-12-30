@@ -2,8 +2,9 @@
 
 Het laatst bekende tarief wordt per laadpaal bewaard (ook over herstarts),
 zodat een wijziging terwijl Home Assistant uit stond ook gemeld wordt. We
-vergelijken de leesbare samenvatting (prijs per kWh over de komende week,
-starttarief, blokkeertarief), dus een dag/nacht-wissel of een nieuw
+vergelijken de leesbare samenvatting (prijs per kWh, starttarief,
+blokkeertarief) zoals die vandaag geldt. Een aangekondigde prijs wordt dus
+gemeld op de dag dat hij ingaat, en een dag/nacht-wissel of een nieuw
 "lastUpdated" zonder echte prijswijziging levert geen melding op.
 
 Naast de melding gaat er een event uit: ``road_ev_price_changed``, met
@@ -14,13 +15,16 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
 
 from .const import CONF_NOTIFY_PRICE_CHANGE, DOMAIN
-from .tariff import describe, location_tariff
+from .data import evse_id, evses
+from .tariff import all_tariffs, describe, local_now, location_tariff
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -68,14 +72,28 @@ class RoadPriceWatcher:
             hass, STORAGE_VERSION, storage_key(entry.entry_id)
         )
         self._known: dict[str, Any] | None = None
+        self._summary: dict[str, str | None] | None = None  # laatst gemeld
+        self._socket: str | None = None  # van deze socket komt het tarief
+        self._checked: tuple[Any, ...] | None = None
 
     async def async_start(self) -> None:
         """Laad het bewaarde tarief en kijk meteen of het veranderd is."""
         stored = await self._store.async_load()
         if stored and isinstance(stored.get("tariff"), dict):
             self._known = stored["tariff"]
+            self._summary = stored.get("summary")
+            self._socket = stored.get("socket")
         self.entry.async_on_unload(
             self.coordinator.async_add_listener(self._handle_coordinator_update)
+        )
+
+        # Een aangekondigde prijs gaat in zonder dat de data van de API verandert.
+        @callback
+        def _hourly(_now: datetime) -> None:
+            self._handle_coordinator_update()
+
+        self.entry.async_on_unload(
+            async_track_time_change(self.hass, _hourly, minute=0, second=30)
         )
         self._handle_coordinator_update()
 
@@ -88,25 +106,34 @@ class RoadPriceWatcher:
         if not tariff or not tariff.get("elements"):
             return  # geen (of half) tarief: niets concluderen
         current = {"elements": tariff["elements"]}
+        canonical = _canonical(current)
+        socket = evse_id(evses(data)[0])
 
-        if self._known is None:
-            self._remember(current)  # eerste keer: alleen onthouden
+        checked = (canonical, socket, local_now(data).date())
+        if checked == self._checked:
             return
-        if _canonical(current) == _canonical(self._known):
-            return
+        self._checked = checked
 
-        before = describe(data, self._known)
         after = describe(data, current)
-        self._remember(current)
+        if self._known is None:
+            self._remember(current, after, socket)  # eerste keer: alleen onthouden
+            return
+        before = self._summary or describe(data, self._known)
+        known = _canonical(self._known)
+        # Een andere eerste socket met een eigen tarief is geen prijswijziging.
+        other_socket = socket != self._socket and any(
+            _canonical(other) == known for other in all_tariffs(data)
+        )
+        if (canonical, after, socket) != (known, self._summary, self._socket):
+            self._remember(current, after, socket)
+        if other_socket:
+            return
         changes = [
             f"{_LABELS[key]}: {before[key] or 'geen'} → {after[key] or 'geen'}"
             for key in _LABELS
             if before[key] != after[key]
         ]
         if not changes:
-            _LOGGER.debug(
-                "%s: tarief anders opgebouwd, prijzen gelijk", self.entry.title
-            )
             return
 
         _LOGGER.info("%s: nieuw tarief: %s", self.entry.title, "; ".join(changes))
@@ -133,6 +160,17 @@ class RoadPriceWatcher:
             )
 
     @callback
-    def _remember(self, tariff: dict[str, Any]) -> None:
+    def _remember(
+        self, tariff: dict[str, Any], summary: dict[str, str | None], socket: str
+    ) -> None:
         self._known = tariff
-        self._store.async_delay_save(lambda: {"tariff": self._known}, 5)
+        self._summary = summary
+        self._socket = socket
+        self._store.async_delay_save(
+            lambda: {
+                "tariff": self._known,
+                "summary": self._summary,
+                "socket": self._socket,
+            },
+            5,
+        )

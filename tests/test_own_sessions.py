@@ -85,6 +85,66 @@ class OwnSessions(unittest.TestCase):
         )
         self.assertEqual(own.hourly_fractions(mine, [HOUR]), {HOUR: 0.5})
 
+    def test_swapped_sockets_in_old_history(self):
+        """Vóór fixed_since kon jouw outlet op de andere sensor staan."""
+        end = HOUR + timedelta(hours=10)
+        fixed = HOUR + timedelta(hours=8)
+        sessions = [
+            row("ONGOING", 5, outlet_name="ALF-0075798-1"),
+            row("Not charging", 121),
+            row("ONGOING", 500, outlet_name="ALF-0075798-1"),
+            row("Not charging", 560),
+        ]
+        sockets = {
+            0: [
+                row("Vrij"),
+                row("Bezet", 60),
+                row("Vrij", 90),
+                row("Bezet", 495),
+                row("Vrij", 560),
+            ],
+            1: [
+                row("Vrij"),
+                row("Bezet", 1),
+                row("Vrij", 120),
+                row("Bezet", 500),
+                row("Vrij", 560),
+            ],
+        }
+
+        def minutes(found):
+            return [
+                ((i.start - HOUR).seconds // 60, (i.end - HOUR).seconds // 60)
+                for i in found
+            ]
+
+        mine = own.my_intervals(sessions, sockets, self.EVSES, end, fixed)
+        self.assertEqual(minutes(mine), [(1, 120), (495, 560)])
+        # Zonder fixed_since is het ID altijd leidend.
+        mine = own.my_intervals(sessions, sockets, self.EVSES, end)
+        self.assertEqual(minutes(mine), [(60, 90), (495, 560)])
+
+    def test_short_outage_does_not_split_a_session(self):
+        end = HOUR + timedelta(hours=10)
+        sessions = [
+            row("ONGOING", 0, outlet_name="ALF-0075798-1"),
+            row("unavailable", 30),
+            row("ONGOING", 35, outlet_name="ALF-0075798-1"),
+            row("Not charging", 60),
+        ]
+        self.assertEqual(
+            own.session_intervals(sessions, end),
+            [(own.Interval(HOUR, HOUR + timedelta(hours=1)), "ALF-0075798-1")],
+        )
+        busy = [row("Bezet", 0), row("unavailable", 30), row("Bezet", 35)]
+        self.assertEqual(own.busy_intervals(busy, end), [own.Interval(HOUR, end)])
+        # Te lang weg: dan weten we het niet.
+        busy = [row("Bezet", 0), row("unavailable", 30), row("Vrij", 200)]
+        self.assertEqual(
+            own.busy_intervals(busy, end),
+            [own.Interval(HOUR, HOUR + timedelta(minutes=30))],
+        )
+
     def test_corrected_mean_is_capped(self):
         self.assertEqual(own.corrected_mean(0.5, 0.25, 2), 0.75)
         self.assertEqual(own.corrected_mean(1.8, 1, 2), 2)

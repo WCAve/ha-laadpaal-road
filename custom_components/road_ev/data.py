@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 
@@ -28,3 +29,26 @@ def coordinates(data: dict[str, Any] | None) -> tuple[float, float] | None:
         return float(coords[1]), float(coords[0])
     except (TypeError, ValueError):
         return None
+
+
+def evse_id(evse: dict[str, Any]) -> str:
+    """Vast ID van een socket, bv. "NL*NUO*EALF*0075798*1"."""
+    return str(evse.get("evseId") or evse.get("evse_id") or evse.get("uid") or "")
+
+
+def with_sorted_evses(location: dict[str, Any]) -> dict[str, Any]:
+    """De locatie met sockets op vaste volgorde.
+
+    De API geeft ze in wisselende volgorde terug, terwijl onze entiteiten
+    ("Socket 1") op positie werken. Zonder ID's blijft de volgorde zoals hij is.
+    """
+
+    def key(evse: dict[str, Any]) -> tuple[bool, list[tuple[int, int, str]]]:
+        code = evse_id(evse)
+        parts = [part for part in re.split(r"([0-9]+)", code) if part]
+        return not code, [
+            (0, int(part), "") if re.fullmatch("[0-9]+", part) else (1, 0, part)
+            for part in parts
+        ]
+
+    return {**location, "evses": sorted(location["evses"], key=key)}

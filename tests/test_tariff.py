@@ -63,6 +63,16 @@ class Evaluate(unittest.TestCase):
         self.assertEqual(now.blocking_fee.text, "na 5 u €3,00/u (07:00–23:00)")
         self.assertEqual(now.time_fee_at_start, 0)
 
+    def test_blocking_fee_dates(self):
+        data = location(
+            element({"endDate": "2026-01-01"}, TIME=1),
+            element({"startDate": "2027-06-01"}, TIME=9),
+            element({"minDuration": 18000}, TIME=2),
+        )
+        self.assertEqual(
+            tariff.evaluate(data, NOON).blocking_fee.text, "na 5 u €2,42/u"
+        )
+
     def test_no_tariff(self):
         for data in (None, {}, {"evses": []}, location()):
             self.assertIsNone(tariff.evaluate(data, NOON).energy)

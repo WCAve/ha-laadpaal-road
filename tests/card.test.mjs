@@ -14,7 +14,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Een kaart met één paal, een eigen klok en een telbare callWS. */
 function setup(config = {}) {
-  const env = { now: Date.UTC(2026, 11, 1, 12), calls: [], fail: false, mean: 1 };
+  const env = { now: Date.UTC(2026, 11, 1, 12), calls: [], armed: [], fail: false, mean: 1 };
   class FakeDate extends Date {
     constructor(...args) { super(...(args.length ? args : [env.now])); }
     static now() { return env.now; }
@@ -40,8 +40,10 @@ function setup(config = {}) {
       "sensor.a": { state: "1 van de 2 vrij", attributes: { vrije_plekken: 1 } },
       "sensor.f": { state: "1", attributes: { statistiek_kans_vrij: ID } },
     },
-    callWS: async ({ statistic_ids: [id] }) => {
+    callService: async (_domain, _service, data) => { env.armed.push(data.entity_id); },
+    callWS: async ({ statistic_ids: [id], start_time }) => {
       env.calls.push(id);
+      env.from = Date.parse(start_time);
       if (env.fail) throw new Error("plat");
       return { [id]: [{ start: env.now, mean: env.mean }] };
     },
@@ -106,4 +108,32 @@ test("zonder advies wordt alleen een opengeklapte paal geladen", async () => {
   env.card._expanded.add("d");
   await env.render();
   assert.deepEqual([...env.calls].sort(), [ID, "sensor.f"]);
+});
+
+test("verversen haalt alleen de laatste dagen op en bewaart de rest", async () => {
+  const env = setup();
+  const day = 24 * 60 * MINUTE;
+  await env.render();
+  const first = env.now;
+  env.now += 20 * day;
+  await env.render();
+  assert.equal(env.now - env.from, 8 * day);
+  assert.deepEqual([...env.card._stats[ID].points].map((p) => p.start), [first, env.now]);
+  env.now += 31 * MINUTE; // overlappende uren worden vervangen, niet dubbel geteld
+  await env.render();
+  assert.deepEqual([...env.card._stats[ID].points].map((p) => p.start), [first, env.now]);
+});
+
+test("Eerste vrije: dichtstbijzijnde eerst, ook bij een andere sortering", async () => {
+  const env = setup({ sort: "name" });
+  await env.render();
+  env.card._rows = [
+    { charge_wish: "switch.ver", distance: 900 },
+    { charge_wish: "switch.onbekend", distance: null },
+    { charge_wish: "switch.dichtbij", distance: 100 },
+  ];
+  const button = { dataset: { action: "group" } };
+  env.card._onClick({ target: { closest: () => button }, stopPropagation() {} });
+  await flush();
+  assert.deepEqual(env.armed, ["switch.dichtbij", "switch.ver", "switch.onbekend"]);
 });

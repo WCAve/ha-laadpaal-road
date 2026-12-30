@@ -95,6 +95,16 @@ def location_tariff(data: dict[str, Any] | None) -> dict[str, Any] | None:
     return tariff if isinstance(tariff, dict) else None
 
 
+def all_tariffs(data: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """De tarieven van alle sockets en connectors."""
+    return [
+        connector["tariff"]
+        for evse in (data or {}).get("evses") or []
+        for connector in evse.get("connectors") or []
+        if isinstance(connector.get("tariff"), dict)
+    ]
+
+
 def tariffs_differ(data: dict[str, Any] | None) -> bool:
     """Hebben de sockets van deze locatie verschillende tarieven?"""
     ids = set()
@@ -120,13 +130,20 @@ def components_at(
     when: datetime,
     duration_s: float = 0,
     kwh: float = 0,
+    on_date: date | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Per soort het geldende price component op moment `when` (lokale tijd)."""
+    """Per soort het geldende price component op moment `when` (lokale tijd).
+
+    Met `on_date` telt voor begin- en einddatums die dag in plaats van `when`.
+    """
     result: dict[str, dict[str, Any]] = {}
     for element in (tariff or {}).get("elements") or []:
         if not isinstance(element, dict):
             continue
-        if not _matches(element.get("restrictions") or {}, when, duration_s, kwh):
+        restrictions = element.get("restrictions") or {}
+        if not _date_ok(restrictions, on_date or when.date()):
+            continue
+        if not _matches(restrictions, when, duration_s, kwh):
             continue
         for component in element.get("priceComponents") or []:
             kind = component.get("type") if isinstance(component, dict) else None
@@ -146,15 +163,18 @@ def evaluate(data: dict[str, Any] | None, now: datetime | None = None) -> Tariff
     return TariffNow(
         energy=round(incl_vat(energy), 4) if energy else None,
         start_fee=round(incl_vat(flat), 4) if flat else 0.0,
-        blocking_fee=blocking_fee(tariff),
+        blocking_fee=blocking_fee(tariff, when.date()),
         time_fee_at_start=round(incl_vat(time_fee), 4) if time_fee else 0.0,
     )
 
 
-def blocking_fee(tariff: dict[str, Any] | None) -> BlockingFee | None:
-    """Eerste element met een betaalde TIME of PARKING_TIME, samengevat."""
+def blocking_fee(tariff: dict[str, Any] | None, today: date) -> BlockingFee | None:
+    """Eerste element met een betaalde TIME of PARKING_TIME dat vandaag geldt."""
     for element in (tariff or {}).get("elements") or []:
         if not isinstance(element, dict):
+            continue
+        r = element.get("restrictions") or {}
+        if not _date_ok(r, today):
             continue
         prices = {
             c.get("type"): incl_vat(c)
@@ -163,7 +183,6 @@ def blocking_fee(tariff: dict[str, Any] | None) -> BlockingFee | None:
         }
         if not any(price > 0 for price in prices.values()):
             continue
-        r = element.get("restrictions") or {}
         window = None
         if r.get("startTime") or r.get("endTime"):
             window = f"{r.get('startTime') or '00:00'}–{r.get('endTime') or '24:00'}"
@@ -190,20 +209,24 @@ def describe(
 ) -> dict[str, str | None]:
     """Leesbare samenvatting van een tarief, om wijzigingen te melden.
 
-    Kijkt een week vooruit (per uur), zodat dag/nacht-prijzen als bereik
+    Loopt een hele week langs (per uur), zodat dag/nacht-prijzen als bereik
     verschijnen ("€0,55–€0,62/kWh") en een wissel tussen dag en nacht dus
-    geen "wijziging" is. Afgerond op centen.
+    geen "wijziging" is. Begin- en einddatums tellen zoals ze vandaag gelden:
+    een aangekondigde prijs verschijnt pas op de dag dat hij ingaat. Afgerond
+    op centen.
     """
     start = local_now(data, now)
     energies: set[float] = set()
     flats: set[float] = set()
     for hour in range(7 * 24):
-        found = components_at(tariff, start + timedelta(hours=hour))
+        found = components_at(
+            tariff, start + timedelta(hours=hour), on_date=start.date()
+        )
         if ENERGY in found:
             energies.add(round(incl_vat(found[ENERGY]), 2))
         if FLAT in found and incl_vat(found[FLAT]) > 0:
             flats.add(round(incl_vat(found[FLAT]), 2))
-    fee = blocking_fee(tariff)
+    fee = blocking_fee(tariff, start.date())
     return {
         "prijs": _range(energies, "/kWh"),
         "starttarief": _range(flats, ""),
@@ -226,7 +249,6 @@ def _range(values: set[float], unit: str) -> str | None:
 def _matches(r: dict[str, Any], when: datetime, duration_s: float, kwh: float) -> bool:
     return (
         _time_ok(r, when.time())
-        and _date_ok(r, when.date())
         and _weekday_ok(r, when.weekday())
         and _range_ok(r.get("minDuration"), r.get("maxDuration"), duration_s)
         and _range_ok(r.get("minKwh"), r.get("maxKwh"), kwh)
@@ -252,8 +274,8 @@ def _time_ok(r: dict[str, Any], now: time) -> bool:
         return True
     if start:
         return now >= start
-    if end:
-        return now < end
+    if end:  # einde om 00:00/24:00 = tot het eind van de dag
+        return end == time(0) or now < end
     return True
 
 

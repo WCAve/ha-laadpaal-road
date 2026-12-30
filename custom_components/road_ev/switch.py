@@ -18,6 +18,7 @@ from .watcher import RoadWatcher
 PARALLEL_UPDATES = 0
 
 ATTR_EXPIRES_AT = "verloopt_om"
+ATTR_NOTIFIED = "gemeld"
 
 
 async def async_setup_entry(
@@ -50,7 +51,8 @@ class RoadChargeWishSwitch(RoadEntity, SwitchEntity, RestoreEntity):
         if last_state is not None and last_state.state == STATE_ON:
             expires = last_state.attributes.get(ATTR_EXPIRES_AT)
             self.watcher.async_restore(
-                dt_util.parse_datetime(expires) if expires else None
+                dt_util.parse_datetime(expires) if expires else None,
+                last_state.attributes.get(ATTR_NOTIFIED),
             )
 
     @property
@@ -70,9 +72,12 @@ class RoadChargeWishSwitch(RoadEntity, SwitchEntity, RestoreEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Wanneer de laadwens vanzelf uitgaat (voor de kaart en herstarts)."""
+        """Eindtijd en of er al gemeld is (voor de kaart en herstarts)."""
         expires = self.watcher.expires_at
-        return {ATTR_EXPIRES_AT: expires.isoformat() if expires else None}
+        return {
+            ATTR_EXPIRES_AT: expires.isoformat() if expires else None,
+            ATTR_NOTIFIED: self.watcher.notified,
+        }
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Laadwens aan."""

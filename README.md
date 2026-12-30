@@ -54,7 +54,7 @@ De kaart toont al je palen met status, prijs en afstand tot thuis. Tik op een pa
 
 - **Kostenschatting**: "≈ €13,66 voor 20 kWh", inclusief starttarief en een eventueel tijdtarief tijdens het laden (uitgerekend met het laagste van het paal- en autovermogen). Hoeveel kWh en hoe snel je auto laadt stel je in de kaart in. Sorteer op **prijs** en de goedkoopste staat bovenaan. Het blijft een schatting: een blokkeertarief telt niet mee, want dat hangt af van hoe lang je blijft staan.
 - **Tarieven**: naast de kWh-prijs staat een eventueel starttarief ("€0,67/kWh + €0,35 start"), en een oranje regel als er een blokkeertarief is ("na 5 u €3,00/u (07:00–23:00)"). Die laatste is degene waar je op moet letten als je je auto er een nachtje laat staan. Of eigenlijk: een dagje.
-- **Eerste vrije** (rechtsboven): zet de bel aan op alle palen op de kaart. De eerste die vrij komt stuurt een melding en de rest gaat uit. Voor als het je niet uitmaakt wáár je laadt, als het maar ergens kan.
+- **Eerste vrije** (rechtsboven): zet de bel aan op alle palen op de kaart. De eerste die vrij komt stuurt een melding en de rest gaat uit. Zijn er al meerdere vrij, dan krijg je de dichtstbijzijnde. Voor als het je niet uitmaakt wáár je laadt, als het maar ergens kan.
 - **📊 per paal**: een weekoverzicht van wanneer die paal meestal vrij is, per uur, op basis van alle weken die Home Assistant heeft. Recente weken tellen zwaarder: een week van 8 weken oud telt half zo zwaar mee als deze week, een van 16 weken een kwart. Zo zie je het als een paal ineens populair wordt, zonder dat één rare week alles bepaalt. Instelbaar met `half_life_weeks` (0 = alle weken even zwaar). Home Assistant begint pas met tellen na deze update, dus de eerste dagen is dat overzicht nog wat leeg. Geduld.
   - **Zonder je eigen sessies**: sta je zelf vaak aan een paal, dan ziet die er in het overzicht voller uit dan hij is. Kies bij **Configureren** een sessie-sensor van een integratie die weet waar je laadt (bijvoorbeeld de "Charging status" sensor van Tap Electric, met het attribuut `outlet_name`). Je eigen sessies tellen dan niet meer mee, ook die uit het verleden, zo ver als de geschiedenis van Home Assistant teruggaat. Begin en eind komen van de status van de socket zelf, dus het maakt niet uit als die andere integratie pas laat bijwerkt. Home Assistant's eigen statistiek blijft onaangeroerd; dit komt in een aparte reeks.
   - **Vrij | Ikzelf**: met een sessie-sensor ingesteld kun je bovenin het weekoverzicht wisselen naar **Ikzelf**: dan zie je wanneer je er meestal zélf staat.
@@ -90,7 +90,7 @@ Zet de 🔔 aan bij een paal, op de kaart of met `switch.<paal>_laadwens`, en je
 
 | Instelling | Standaard | Wat het doet |
 |---|---|---|
-| Meldingen sturen naar | – | Je telefoon(s) met de Home Assistant app, en/of de meldingen in Home Assistant zelf |
+| Meldingen sturen naar | – | Je telefoon(s) met de Home Assistant app, en/of de meldingen in Home Assistant zelf. Kies je niks, dan komt een laadwens-melding in Home Assistant zelf |
 | Laadwens uitzetten na de melding | aan | Eén melding per keer dat je de bel aanzet |
 | Melden als de paal weer bezet raakt | aan | Tot 30 minuten na een "vrij"-melding, voor als iemand je voor is |
 | Persoon | – | Ben jij binnen 200 m als de paal bezet raakt, dan ben jij het zelf: geen "weer bezet"-melding |
@@ -103,11 +103,11 @@ Zet de 🔔 aan bij een paal, op de kaart of met `switch.<paal>_laadwens`, en je
 
 Een nieuwe paal neemt de instellingen van je vorige paal over. Met de knop **Testmelding** op het apparaat check je of alles werkt, in plaats van te wachten tot er echt een plek vrijkomt.
 
-De melding toont hoeveel sockets vrij zijn en de prijs, met de knoppen **Navigeer** (route in Maps) en **Stop** (bel uit). Is de paal al vrij als je de bel aanzet, dan krijg je meteen een melding. Een "weer bezet"-melding vervangt de vorige op je telefoon, zodat je niet bedolven wordt.
+De melding toont hoeveel sockets vrij zijn en de prijs, met de knoppen **Navigeer** (route in Maps) en **Stop** (bel uit). Is de paal al vrij als je de bel aanzet, dan krijg je meteen een melding. Een "weer bezet"-melding vervangt de vorige op je telefoon, zodat je niet bedolven wordt. Lukt het versturen nergens, dan blijft de bel aan en wordt het na een minuut opnieuw geprobeerd. Komt een paal vrij terwijl Home Assistant herstart, dan hoor je dat zodra hij weer draait.
 
 ### Prijswijzigingen
 
-Verandert de prijs per kWh, het starttarief of het blokkeertarief van een paal, dan krijg je een melding, bijvoorbeeld "💶 Nieuw tarief: Volmolenweg · Prijs: €0,37/kWh → €0,41/kWh". Het laatst bekende tarief wordt bewaard, dus ook een wijziging terwijl Home Assistant uit stond wordt opgemerkt. Wisselen tussen dag- en nachtprijs telt niet als wijziging.
+Verandert de prijs per kWh, het starttarief of het blokkeertarief van een paal, dan krijg je een melding, bijvoorbeeld "💶 Nieuw tarief: Volmolenweg · Prijs: €0,37/kWh → €0,41/kWh". Het laatst bekende tarief wordt bewaard, dus ook een wijziging terwijl Home Assistant uit stond wordt opgemerkt. Wisselen tussen dag- en nachtprijs telt niet als wijziging. Een aangekondigde prijs wordt gemeld op de dag dat hij ingaat.
 
 Wil je er zelf iets mee: er gaat ook een event `road_ev_price_changed` uit, met `name`, `location_id`, `before` en `after`.
 
@@ -130,7 +130,7 @@ Wil je er zelf iets mee: er gaat ook een event `road_ev_price_changed` uit, met 
 | `switch.<paal>_laadwens` | De bel; blijft bewaard na een herstart |
 | `button.<paal>_testmelding` | Stuurt een testmelding |
 
-Komen er sockets bij, dan verschijnen die vanzelf.
+Komen er sockets bij, dan verschijnen die vanzelf. De nummering volgt het vaste ID van de socket. Vóór v2.13.2 volgde die de wisselende volgorde van de API, waardoor "Socket 1" en "Socket 2" soms van plek ruilden.
 
 **Waarom heet de beschikbaarheid gewoon "Eksterweg"?** Sinds Home Assistant 2026.11 zet HA de naam van het apparaat áchter de naam van de entiteit. "Beschikbaarheid" werd daardoor "Beschikbaarheid Eksterweg", en Android Auto kapte dat lekker af tot "Beschikbaarh…". Nu is de beschikbaarheid de hoofdsensor van de paal en heeft hij geen eigen naam meer, dus zie je overal gewoon de naam van de paal met "1 van de 2 vrij" erachter. Wil je een andere naam? Hernoem de paal (het apparaat), niet de sensor.
 
@@ -203,7 +203,7 @@ En dat gaat het een keer, want: onofficiële API.
 ## Goed om te weten
 
 - **Onofficiële API.** Zie hierboven: als de API verandert, ligt dit plat tot iemand het fixt. Die iemand is waarschijnlijk een AI.
-- **Eén keer per minuut.** De status wordt elke minuut opgehaald. Een melding kan dus tot een minuut na het vrijkomen binnenkomen. Vaker vragen kan, maar dan is de kans groter dat we eruit gegooid worden.
+- **Eén keer per minuut.** De status wordt elke minuut opgehaald, voor al je palen in één verzoek. Een melding kan dus tot een minuut na het vrijkomen binnenkomen. Vaker vragen kan, maar dan is de kans groter dat we eruit gegooid worden.
 - **Geen sleutels of accounts.** De kaart-API heeft geen login nodig; er staan nergens wachtwoorden of API keys in deze repo.
 - **Tarieven.** De prijzen komen uit dezelfde data als de openbare laadpalenkaart. Wat je uiteindelijk écht betaalt via je laadpas kan afwijken; dat kunnen we hier niet zien. Heeft een paal per socket een ander tarief, dan toont de integratie dat van de eerste socket (en staat `verschilt_per_socket` op `true`).
 - **Wat er naar de API gaat.** Elke minuut alleen de Location ID's van je palen. Tijdens het zoeken bij het toevoegen ook een vak rond de plek die je kiest, standaard je thuislocatie, net als wanneer je over de openbare kaart scrollt.
