@@ -18,7 +18,7 @@
  */
 
 const DOMAIN = "road_ev";
-const CARD_VERSION = "2.14.0";
+const CARD_VERSION = "2.14.1";
 
 const DEFAULTS = {
   title: "Laadpalen",
